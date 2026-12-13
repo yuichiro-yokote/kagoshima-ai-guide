@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap } from "react-leaflet";
+import { useEffect, useRef, useState, useCallback, type CSSProperties } from "react";
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -70,6 +70,21 @@ function makeLabelIcon(label: string, color: string) {
     popupAnchor: [0, -30],
   });
 }
+
+// 初期表示の定番スポット用。経路・AI結果のピンより控えめな白地のリング
+const featuredIcon = L.divIcon({
+  className: "",
+  html: `
+    <div style="
+      width:20px;height:20px;border-radius:50%;
+      background:#fff;border:2px solid #6366f1;
+      box-shadow:0 1px 4px rgba(15,23,42,0.35);
+      display:flex;align-items:center;justify-content:center;
+    "><div style="width:8px;height:8px;border-radius:50%;background:#6366f1"></div></div>`,
+  iconSize: [20, 20],
+  iconAnchor: [10, 10],
+  popupAnchor: [0, -12],
+});
 
 const startIcon = makeLabelIcon("A", "#16a34a");
 const goalIcon  = makeLabelIcon("B", "#dc2626");
@@ -144,6 +159,7 @@ export type Spot = {
 };
 
 export type LatLng = { lat: number; lng: number };
+export type PickRole = "start" | "goal" | "waypoint";
 
 // OSRM は [lng, lat] 順で返すので [lat, lng] に変換
 function toLatLng(coords: [number, number][]): [number, number][] {
@@ -161,29 +177,123 @@ function InvalidateSize() {
 
 function FitBounds({
   spots,
+  featured,
   route,
   start,
   goal,
 }: {
   spots: Spot[];
+  featured: Spot[];
   route: [number, number][] | null;
   start: LatLng | null;
   goal: LatLng | null;
 }) {
   const map = useMap();
+  const routeRef = useRef(route);
+  const startRef = useRef(start);
+  const goalRef = useRef(goal);
+  const pendingRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (route && route.length > 0) {
-      const bounds = L.latLngBounds(toLatLng(route));
-      map.fitBounds(bounds, { padding: [50, 50] });
-    } else if (start && goal) {
-      const bounds = L.latLngBounds([[start.lat, start.lng], [goal.lat, goal.lng]]);
-      map.fitBounds(bounds, { padding: [80, 80] });
-    } else if (spots.length > 0) {
-      const bounds = L.latLngBounds(spots.map((s) => [s.lat, s.lng]));
-      map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
-    }
-  }, [spots, route, start, goal, map]);
+    routeRef.current = route;
+    startRef.current = start;
+    goalRef.current = goal;
+  });
+
+  // 地図が非表示（幅0）の間は fitBounds が正しく計算できないので、表示された時点で実行する
+  const fit = useCallback(
+    (action: () => void) => {
+      if (map.getSize().x === 0 || map.getSize().y === 0) {
+        pendingRef.current = action;
+        return;
+      }
+      pendingRef.current = null;
+      action();
+    },
+    [map]
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      if (!pendingRef.current) return;
+      const action = pendingRef.current;
+      if (map.getSize().x === 0 || map.getSize().y === 0) return;
+      pendingRef.current = null;
+      action();
+    };
+    map.on("resize", onResize);
+    return () => { map.off("resize", onResize); };
+  }, [map]);
+
+  // 経路が変わったときだけ経路全体に合わせる（地点を選び直しても地図を勝手に動かさない）
+  useEffect(() => {
+    if (!route || route.length === 0) return;
+    fit(() => map.fitBounds(L.latLngBounds(toLatLng(route)), { padding: [50, 50] }));
+  }, [route, map, fit]);
+
+  // 出発地・目的地が揃ったら両方が入る範囲に
+  useEffect(() => {
+    if (routeRef.current && routeRef.current.length > 0) return;
+    if (!start || !goal) return;
+    fit(() => map.fitBounds(L.latLngBounds([[start.lat, start.lng], [goal.lat, goal.lng]]), { padding: [80, 80] }));
+  }, [start, goal, map, fit]);
+
+  // それ以外はスポット（無ければ初期表示の定番スポット）に合わせる
+  useEffect(() => {
+    if (routeRef.current && routeRef.current.length > 0) return;
+    if (startRef.current && goalRef.current) return;
+    const points = spots.length > 0 ? spots : featured;
+    if (points.length === 0) return;
+    fit(() => map.fitBounds(L.latLngBounds(points.map((s) => [s.lat, s.lng])), { padding: [50, 50], maxZoom: 15 }));
+  }, [spots, featured, map, fit]);
+
   return null;
+}
+
+// 地図の空白部分をクリック/タップしたら、出発地・目的地・経由地に設定するポップアップを出す
+function MapPicker({
+  onPick,
+  canAddWaypoint,
+}: {
+  onPick: (role: PickRole, point: LatLng) => void;
+  canAddWaypoint: boolean;
+}) {
+  const [picked, setPicked] = useState<LatLng | null>(null);
+  const map = useMap();
+  useMapEvents({
+    click: (e) => setPicked({ lat: e.latlng.lat, lng: e.latlng.lng }),
+  });
+
+  if (!picked) return null;
+  const choose = (role: PickRole) => {
+    onPick(role, picked);
+    setPicked(null);
+    map.closePopup();
+  };
+  const btn: CSSProperties = {
+    display: "block",
+    width: "100%",
+    textAlign: "left",
+    fontSize: "13px",
+    fontWeight: 600,
+    padding: "7px 10px",
+    marginTop: "4px",
+    borderRadius: "8px",
+    border: "1px solid #e5e7eb",
+    background: "#fff",
+    cursor: "pointer",
+  };
+  return (
+    <Popup key={`${picked.lat},${picked.lng}`} position={[picked.lat, picked.lng]}>
+      <div style={{ minWidth: "150px" }}>
+        <div style={{ fontSize: "11px", color: "#6b7280", marginBottom: "2px" }}>この地点を…</div>
+        <button type="button" style={{ ...btn, color: "#15803d" }} onClick={() => choose("start")}>ここを出発地に</button>
+        <button type="button" style={{ ...btn, color: "#b91c1c" }} onClick={() => choose("goal")}>ここを目的地に</button>
+        {canAddWaypoint && (
+          <button type="button" style={{ ...btn, color: "#6d28d9" }} onClick={() => choose("waypoint")}>経由地に追加</button>
+        )}
+      </div>
+    </Popup>
+  );
 }
 
 function getMaxSpots(zoom: number): number {
@@ -321,6 +431,8 @@ function getRouteMidpoint(coords: [number, number][]): [number, number] {
   return [mid[1], mid[0]];
 }
 
+const NO_SPOTS: Spot[] = [];
+
 export default function Map({
   spots,
   route,
@@ -334,6 +446,9 @@ export default function Map({
   ashFall,
   focusedSpot,
   focusKey,
+  featuredSpots,
+  onPickPoint,
+  canAddWaypoint = true,
 }: {
   spots: Spot[];
   route?: [number, number][] | null;
@@ -347,7 +462,13 @@ export default function Map({
   ashFall?: AshFallData | null;
   focusedSpot?: Spot | null;
   focusKey?: number;
+  // 初期表示用の定番スポット（結果が出るまでの間だけ渡される）
+  featuredSpots?: Spot[];
+  // 指定すると、地図クリックで出発地・目的地・経由地を選べる
+  onPickPoint?: (role: PickRole, point: LatLng) => void;
+  canAddWaypoint?: boolean;
 }) {
+  const featured = featuredSpots ?? NO_SPOTS;
   return (
     <MapContainer
       center={[31.5889, 130.5478]}
@@ -362,7 +483,7 @@ export default function Map({
         <Polyline
           key={`alt-${i}`}
           positions={toLatLng(alt.coordinates)}
-          pathOptions={{ color: "#9ca3af", weight: 6, opacity: 0.6 }}
+          pathOptions={{ color: "#9ca3af", weight: 6, opacity: 0.6, bubblingMouseEvents: false }}
           eventHandlers={{ click: () => onSelectRoute?.(i) }}
         />
       ))}
@@ -413,6 +534,7 @@ export default function Map({
               weight: 1,
               opacity: 0.5,
               dashArray: "4 4",
+              bubblingMouseEvents: false,
             }}
           >
             <Popup>
@@ -438,9 +560,18 @@ export default function Map({
           </Marker>
         </>
       )}
+      {featured.map((spot) => (
+        <Marker key={`featured-${spot.name}`} position={[spot.lat, spot.lng]} icon={featuredIcon} title={spot.name}>
+          <Popup>
+            <strong>{spot.name}</strong>
+            {spot.description && <><br /><span style={{ fontSize: "12px" }}>{spot.description}</span></>}
+          </Popup>
+        </Marker>
+      ))}
       <ZoomAwareSpots spots={spots} focusedSpotName={focusedSpot?.name} focusKey={focusKey} />
+      {onPickPoint && <MapPicker onPick={onPickPoint} canAddWaypoint={canAddWaypoint} />}
       <InvalidateSize />
-      <FitBounds spots={spots} route={route ?? null} start={start ?? null} goal={goal ?? null} />
+      <FitBounds spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />
     </MapContainer>
   );
 }

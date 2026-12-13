@@ -1,0 +1,79 @@
+[
+  {
+    "id": "tourism-7dada531",
+    "name": "仙巌園",
+    "lat": 31.6179,
+    "lng": 130.5771,
+    "description": "桜島と錦江湾を借景にした島津家の別邸庭園。"
+  },
+  {
+    "id": "tourism-0aa85ef2",
+    "name": "城山展望台",
+    "lat": 31.5973265,
+    "lng": 130.5527082,
+    "description": "鹿児島市街地と桜島を一望できる定番展望地。"
+  },
+  {
+    "id": "tourism-de0601bb",
+    "name": "桜島ビジターセンター",
+    "lat": 31.593,
+    "lng": 130.5997,
+    "description": "桜島や霧島錦江湾国立公園をより深く知ることのできる施設です。"
+  },
+  {
+    "id": "tourism-extra2-kagoshima-prefectural-museum",
+    "name": "鹿児島県立博物館",
+    "lat": 31.5936,
+    "lng": 130.5525,
+    "description": "鹿児島の自然や地質、生きものを学べる博物館。"
+  },
+  {
+    "id": "tourism-7c59b6cf",
+    "name": "維新ふるさと館",
+    "lat": 31.5842,
+    "lng": 130.5469,
+    "description": "西郷隆盛や大久保利通を生んだ加治屋町にある歴史施設。"
+  },
+  {
+    "id": "tourism-extra-tenmonkan-dori",
+    "name": "天文館通り",
+    "lat": 31.5886,
+    "lng": 130.5524,
+    "description": "鹿児島市中心部の繁華街。"
+  },
+  {
+    "id": "tourism-97bc510c",
+    "name": "照國神社",
+    "lat": 31.5943,
+    "lng": 130.5511,
+    "description": "島津斉彬公を祀る鹿児島市中心部の大きな神社。"
+  },
+  {
+    "id": "tourism-3b682ed5",
+    "name": "石橋記念公園",
+    "lat": 31.602,
+    "lng": 130.566,
+    "description": "江戸末期の石橋3橋を移設・復元した甲突川河畔の公園。石橋記念館も併設。"
+  },
+  {
+    "id": "tourism-bbb2b0d6",
+    "name": "いおワールドかごしま水族館",
+    "lat": 31.5967,
+    "lng": 130.5645,
+    "description": "錦江湾や南西諸島の海をテーマにした水族館。"
+  },
+  {
+    "id": "tourism-extra2-reimeikan-goromon",
+    "name": "鶴丸城跡",
+    "lat": 31.5964,
+    "lng": 130.5545,
+    "description": "島津氏の居城跡として残る鹿児島市中心部の史跡。"
+  },
+  {
+    "id": "tourism-extra-sakurajima-nagisa-footbath",
+    "name": "桜島溶岩なぎさ公園足湯",
+    "lat": 31.5929,
+    "lng": 130.5988,
+    "description": "桜島港から歩いて行きやすい海沿いの足湯。"
+  }
+]

@@ -14,9 +14,11 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   onSelect: (suggestion: Suggestion) => void;
+  // 地図で選んだ地点などプログラムから値を入れたときは、候補検索をしない
+  suppressSuggestions?: boolean;
 };
 
-export default function LocationInput({ label, placeholder, value, onChange, onSelect }: Props) {
+export default function LocationInput({ label, placeholder, value, onChange, onSelect, suppressSuggestions = false }: Props) {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
@@ -53,10 +55,10 @@ export default function LocationInput({ label, placeholder, value, onChange, onS
 
   // 通常入力（IME変換中でない）のデバウンス検索
   useEffect(() => {
-    if (isComposingRef.current) return;
+    if (isComposingRef.current || suppressSuggestions) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => fetchSuggestions(value), 100);
-  }, [value, fetchSuggestions]);
+  }, [value, fetchSuggestions, suppressSuggestions]);
 
   // 外側クリックでドロップダウンを閉じる
   useEffect(() => {
