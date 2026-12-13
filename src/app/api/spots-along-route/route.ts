@@ -103,6 +103,8 @@ function getCategory(tags: Record<string, string>): string {
   return "その他";
 }
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   let body: unknown;
   try {
@@ -175,27 +177,37 @@ out body;
 
   const OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
-    "https://z.overpass-api.de/api/interpreter",
   ];
-
-  const fetchOptions = {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent": "kagoshima-ai-guide/1.0",
-    },
-    body: `data=${encodeURIComponent(query)}`,
-    signal: AbortSignal.timeout(25000),
-  };
 
   let data;
   for (const endpoint of OVERPASS_ENDPOINTS) {
+    const host = new URL(endpoint).hostname;
     try {
-      const r = await fetch(endpoint, fetchOptions);
-      if (r.ok) { data = await r.json(); break; }
-    } catch {
-      // 次のエンドポイントを試す
+      const r = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "kagoshima-ai-guide/1.0",
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!r.ok) {
+        console.error("[spots-along-route] Overpass failed:", host, r.status);
+        continue;
+      }
+      const json = await r.json();
+      if (!json || !Array.isArray(json.elements)) {
+        console.error("[spots-along-route] Overpass failed:", host, "invalid response (elements is not an array)");
+        continue;
+      }
+      data = json;
+      break;
+    } catch (e) {
+      console.error("[spots-along-route] Overpass failed:", host, e instanceof Error ? e.message : String(e));
     }
   }
 
