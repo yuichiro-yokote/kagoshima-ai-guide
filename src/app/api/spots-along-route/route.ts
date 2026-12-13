@@ -189,21 +189,19 @@ out body;
     signal: AbortSignal.timeout(25000),
   };
 
-  let res: Response | null = null;
+  let data;
   for (const endpoint of OVERPASS_ENDPOINTS) {
     try {
       const r = await fetch(endpoint, fetchOptions);
-      if (r.ok) { res = r; break; }
+      if (r.ok) { data = await r.json(); break; }
     } catch {
       // 次のエンドポイントを試す
     }
   }
 
-  if (!res) {
+  if (!data || !Array.isArray(data.elements)) {
     return Response.json({ error: "Overpass request failed" }, { status: 502 });
   }
-
-  const data = await res.json();
 
   type OverpassElement = {
     lat: number;

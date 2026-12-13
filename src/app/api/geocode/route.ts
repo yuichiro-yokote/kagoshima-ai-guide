@@ -44,16 +44,23 @@ export async function GET(req: Request) {
   url.searchParams.set("lat", String(KAGOSHIMA_LAT));
   url.searchParams.set("lon", String(KAGOSHIMA_LNG));
 
-  const res = await fetch(url.toString(), {
-    headers: { "User-Agent": "kagoshima-ai-guide/1.0" },
-  });
+  const UPSTREAM_TIMEOUT_MS = 8000;
 
-  if (!res.ok) {
-    return Response.json({ error: "Geocoding request failed" }, { status: 502 });
+  // Photon（失敗しても「結果なし」として扱い、Nominatimへフォールバックする）
+  let features: PhotonFeature[] = [];
+  let photonFailed = false;
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "kagoshima-ai-guide/1.0" },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`Photon responded ${res.status}`);
+    const data = await res.json();
+    features = Array.isArray(data?.features) ? data.features : [];
+  } catch (e) {
+    photonFailed = true;
+    console.error("[geocode] Photon failed:", e instanceof Error ? e.message : "unknown error");
   }
-
-  const data = await res.json();
-  let features: PhotonFeature[] = data.features ?? [];
 
   // Photonで見つからなければNominatimにフォールバック
   if (!features.length) {
@@ -63,12 +70,14 @@ export async function GET(req: Request) {
     nomUrl.searchParams.set("limit", String(limit));
     nomUrl.searchParams.set("viewbox", "129.8,32.5,131.5,31.0");
     nomUrl.searchParams.set("bounded", "1");
-    const nomRes = await fetch(nomUrl.toString(), {
-      headers: { "User-Agent": "kagoshima-ai-guide/1.0" },
-    });
-    if (nomRes.ok) {
+    try {
+      const nomRes = await fetch(nomUrl.toString(), {
+        headers: { "User-Agent": "kagoshima-ai-guide/1.0" },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      if (!nomRes.ok) throw new Error(`Nominatim responded ${nomRes.status}`);
       const nomData = await nomRes.json();
-      if (nomData.length > 0) {
+      if (Array.isArray(nomData) && nomData.length > 0) {
         const nomResults = nomData.map((r: { lat: string; lon: string; display_name: string }) => ({
           lat: parseFloat(r.lat),
           lng: parseFloat(r.lon),
@@ -76,6 +85,15 @@ export async function GET(req: Request) {
         }));
         if (limit === 1) return Response.json(nomResults[0]);
         return Response.json(nomResults);
+      }
+    } catch (e) {
+      console.error("[geocode] Nominatim failed:", e instanceof Error ? e.message : "unknown error");
+      // 両方とも失敗した場合のみ502。Photonが正常に「0件」を返していれば404のまま
+      if (photonFailed) {
+        return Response.json(
+          { error: "場所の検索サービスに接続できませんでした。時間をおいてお試しください。" },
+          { status: 502 },
+        );
       }
     }
     return Response.json({ error: "場所が見つかりませんでした" }, { status: 404 });

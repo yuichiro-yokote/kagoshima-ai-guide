@@ -34,6 +34,19 @@ const MAX_WAYPOINTS = 3;
 const CHAT_ERROR_TEXT = "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
 const PLACES_LIMITED_TEXT = "評価・写真は本日の上限に達したため表示できません。";
 
+const ROUTE_FALLBACK_ERROR = "経路の検索に失敗しました。時間をおいてお試しください。";
+
+// 失敗レスポンスの本文が空・非JSONでも落ちないようにエラー文言を取り出す
+async function readErrorMessage(res: Response): Promise<string> {
+  try {
+    const body = await res.json();
+    if (typeof body?.error === "string" && body.error) return body.error;
+  } catch {
+    // 本文が空またはJSONでない
+  }
+  return ROUTE_FALLBACK_ERROR;
+}
+
 function getTextContent(msg: UIMessage): string {
   return msg.parts
     .filter((p): p is { type: "text"; text: string } => p.type === "text")
@@ -311,12 +324,12 @@ export default function Home() {
     try {
       const resolvedA = coordA ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointA)}`);
-        if (!res.ok) { const e = await res.json(); throw new Error(`地点A: ${e.error}`); }
+        if (!res.ok) throw new Error(`地点A: ${await readErrorMessage(res)}`);
         return res.json();
       })();
       const resolvedB = coordB ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointB)}`);
-        if (!res.ok) { const e = await res.json(); throw new Error(`地点B: ${e.error}`); }
+        if (!res.ok) throw new Error(`地点B: ${await readErrorMessage(res)}`);
         return res.json();
       })();
 
@@ -327,7 +340,7 @@ export default function Home() {
           .map(async (w) => {
             if (w.coord) return { ...w.coord, name: w.value };
             const res = await fetch(`/api/geocode?q=${encodeURIComponent(w.value)}`);
-            if (!res.ok) { const e = await res.json(); throw new Error(`経由地「${w.value}」: ${e.error}`); }
+            if (!res.ok) throw new Error(`経由地「${w.value}」: ${await readErrorMessage(res)}`);
             const data = await res.json();
             return { ...data, name: w.value };
           })
@@ -340,10 +353,7 @@ export default function Home() {
       const routeRes = await fetch(
         `/api/route?latA=${resolvedA.lat}&lngA=${resolvedA.lng}&latB=${resolvedB.lat}&lngB=${resolvedB.lng}${waypointsParam}`
       );
-      if (!routeRes.ok) {
-        const e = await routeRes.json();
-        throw new Error(e.error);
-      }
+      if (!routeRes.ok) throw new Error(await readErrorMessage(routeRes));
       const routeData = await routeRes.json();
       const routes: RouteData[] = routeData.routes;
       setAllRoutes(routes);

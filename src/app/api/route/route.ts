@@ -59,13 +59,21 @@ export async function GET(req: Request) {
 
   const alternatives = waypoints.length === 0 ? "&alternatives=3" : "";
   const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson${alternatives}`;
-  const res = await fetch(url, { headers: { "User-Agent": "kagoshima-ai-guide/1.0" } });
-
-  if (!res.ok) {
-    return Response.json({ error: "OSRM request failed" }, { status: 502 });
+  let data;
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "kagoshima-ai-guide/1.0" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`OSRM responded ${res.status}`);
+    data = await res.json();
+  } catch (e) {
+    console.error("[route] OSRM failed:", e instanceof Error ? e.message : "unknown error");
+    return Response.json(
+      { error: "経路の検索サービスに接続できませんでした。時間をおいてお試しください。" },
+      { status: 502 },
+    );
   }
-
-  const data = await res.json();
   if (data.code !== "Ok" || !data.routes?.length) {
     return Response.json({ error: "経路が見つかりませんでした" }, { status: 404 });
   }
