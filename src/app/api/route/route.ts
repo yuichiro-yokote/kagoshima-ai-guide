@@ -2,21 +2,53 @@
 // cycling・foot は距離から平均速度で推算する
 const AVG_SPEED_KMH = { cycling: 15, foot: 4 };
 
+const MAX_WAYPOINTS = 3;
+
+// 空文字・null・NaN・Infinity を弾き、有限の数値だけ通す（緯度経度の範囲も確認）
+function parseCoord(raw: string | null, max: number): number | null {
+  if (raw === null || raw.trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && Math.abs(n) <= max ? n : null;
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const latA = searchParams.get("latA");
-  const lngA = searchParams.get("lngA");
-  const latB = searchParams.get("latB");
-  const lngB = searchParams.get("lngB");
+  const latA = parseCoord(searchParams.get("latA"), 90);
+  const lngA = parseCoord(searchParams.get("lngA"), 180);
+  const latB = parseCoord(searchParams.get("latB"), 90);
+  const lngB = parseCoord(searchParams.get("lngB"), 180);
 
-  if (!latA || !lngA || !latB || !lngB) {
-    return Response.json({ error: "latA, lngA, latB, lngB are required" }, { status: 400 });
+  if (latA === null || lngA === null || latB === null || lngB === null) {
+    return Response.json({ error: "latA, lngA, latB, lngB must be valid numbers" }, { status: 400 });
   }
 
   // 経由地（最大3件）: JSON配列 [{ lat, lng }, ...]
   type WaypointParam = { lat: number; lng: number };
   const waypointsRaw = searchParams.get("waypoints");
-  const waypoints: WaypointParam[] = waypointsRaw ? JSON.parse(waypointsRaw) : [];
+  let waypoints: WaypointParam[] = [];
+  if (waypointsRaw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(waypointsRaw);
+    } catch {
+      return Response.json({ error: "waypoints must be valid JSON" }, { status: 400 });
+    }
+    if (!Array.isArray(parsed) || parsed.length > MAX_WAYPOINTS) {
+      return Response.json({ error: `waypoints must be an array of up to ${MAX_WAYPOINTS} items` }, { status: 400 });
+    }
+    const isValidWaypoint = (w: unknown): w is WaypointParam => {
+      if (typeof w !== "object" || w === null) return false;
+      const { lat, lng } = w as Record<string, unknown>;
+      return (
+        typeof lat === "number" && Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+        typeof lng === "number" && Number.isFinite(lng) && Math.abs(lng) <= 180
+      );
+    };
+    if (!parsed.every(isValidWaypoint)) {
+      return Response.json({ error: "each waypoint needs finite lat and lng" }, { status: 400 });
+    }
+    waypoints = parsed;
+  }
 
   // OSRM 座標文字列: A; wp1; wp2; ...; B
   const coords = [

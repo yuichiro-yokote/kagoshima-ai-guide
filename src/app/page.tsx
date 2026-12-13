@@ -31,6 +31,9 @@ type Waypoint = { value: string; coord: { lat: number; lng: number } | null };
 
 const MAX_WAYPOINTS = 3;
 
+const CHAT_ERROR_TEXT = "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
+const PLACES_LIMITED_TEXT = "評価・写真は本日の上限に達したため表示できません。";
+
 function getTextContent(msg: UIMessage): string {
   return msg.parts
     .filter((p): p is { type: "text"; text: string } => p.type === "text")
@@ -76,10 +79,13 @@ function getSpotEmoji(spot: Spot): string {
 }
 
 export default function Home() {
-  const { messages, sendMessage, status } = useChat();
+  const { messages, sendMessage, status, error } = useChat();
   const [input, setInput] = useState("");
   const [spots, setSpots] = useState<Spot[]>([]);
   const [chatSpotDetails, setChatSpotDetails] = useState<Record<string, Spot>>({});
+  // 評価・写真の取得を一度依頼したスポット名（同じスポットで何度もPlacesを呼ばないため）
+  const requestedSpotNamesRef = useRef<Set<string>>(new Set());
+  const [placesLimited, setPlacesLimited] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const [mode, setMode] = useState<Mode>("chat");
@@ -135,8 +141,9 @@ export default function Home() {
     }
     setSpots(allSpots);
     // 新しいスポットがあればGoogle Places APIで詳細取得
-    const newSpots = allSpots.filter((s) => !chatSpotDetails[s.name]);
+    const newSpots = allSpots.filter((s) => !chatSpotDetails[s.name] && !requestedSpotNamesRef.current.has(s.name));
     if (newSpots.length > 0) {
+      for (const s of newSpots) requestedSpotNamesRef.current.add(s.name);
       fetch("/api/spot-info", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -144,6 +151,7 @@ export default function Home() {
       })
         .then((r) => r.json())
         .then((data) => {
+          if (data.limited) setPlacesLimited(true);
           setChatSpotDetails((prev) => {
             const next = { ...prev };
             for (const s of data.spots) next[s.name] = s;
@@ -239,6 +247,7 @@ export default function Home() {
       });
       if (spotsRes.ok) {
         const spotsData = await spotsRes.json();
+        if (spotsData.limited) setPlacesLimited(true);
         setRouteSpots(
           spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string }) => ({
             name: s.name,
@@ -574,6 +583,16 @@ export default function Home() {
                     </div>
                   </div>
                 )}
+                {error && (
+                  <div className="flex justify-start">
+                    <div className="max-w-[85%] bg-red-50 rounded-2xl px-5 py-3.5 text-sm text-red-600 border border-red-100">
+                      {CHAT_ERROR_TEXT}
+                    </div>
+                  </div>
+                )}
+                {placesLimited && (
+                  <p className="text-center text-xs text-gray-400 px-4 py-1">{PLACES_LIMITED_TEXT}</p>
+                )}
                 <div ref={messagesEndRef} />
               </div>
 
@@ -720,6 +739,9 @@ export default function Home() {
                   </div>
                   {isSpotsLoading && (
                     <div className="text-center text-sm text-gray-400 py-2">スポットを検索中...</div>
+                  )}
+                  {placesLimited && (
+                    <p className="text-center text-xs text-gray-400 py-1">{PLACES_LIMITED_TEXT}</p>
                   )}
 
                   {routeSpots.length > 0 && (

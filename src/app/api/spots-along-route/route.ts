@@ -42,12 +42,23 @@ function distanceToRoute(lat: number, lng: number, coords: [number, number][]): 
   return minDist;
 }
 
+// Placesで評価を引くスポットの上限（1回の検索あたり）
+const MAX_PLACES_LOOKUPS = 8;
+// 旧Places APIは上限超過でもHTTP 200で返し、statusに理由を入れる
+const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
+
+// 入力の座標の上限
+const MAX_COORD_POINTS = 2000;
+const MAX_BBOX_SPAN_DEG = 2;
+
+type SpotInfo = { rating?: number; reviewCount?: number; photoUrl?: string; limited?: boolean };
+
 // スポット名と座標でGoogle Places Nearby Searchを呼び、評価を返す
 async function fetchSpotInfo(
   name: string,
   lat: number,
   lng: number,
-): Promise<{ rating?: number; reviewCount?: number; photoUrl?: string }> {
+): Promise<SpotInfo> {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
   if (!apiKey) return {};
 
@@ -59,14 +70,17 @@ async function fetchSpotInfo(
 
   try {
     const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
+    if (res.status === 429) return { limited: true };
     if (!res.ok) return {};
     const data = await res.json();
+    if (LIMIT_STATUSES.has(data.status)) return { limited: true };
     const top = data.results?.[0];
     if (!top) return {};
 
+    // 写真はキーが外に出ないよう、自サーバーの /api/photo 経由で配る
     let photoUrl: string | undefined;
     if (top.photos?.[0]?.photo_reference) {
-      photoUrl = `https://maps.googleapis.com/maps/api/place/photo?maxwidth=200&photo_reference=${top.photos[0].photo_reference}&key=${apiKey}`;
+      photoUrl = `/api/photo?ref=${encodeURIComponent(top.photos[0].photo_reference)}&w=200`;
     }
 
     return {
@@ -90,14 +104,54 @@ function getCategory(tags: Record<string, string>): string {
 }
 
 export async function POST(req: Request) {
-  const body = await req.json();
-  const coords: [number, number][] = body.coordinates; // [[lng, lat], ...]
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "invalid JSON" }, { status: 400 });
+  }
+  const rawCoords = (body as { coordinates?: unknown } | null)?.coordinates;
 
-  if (!coords?.length) {
+  if (!Array.isArray(rawCoords) || rawCoords.length === 0) {
     return Response.json({ error: "coordinates are required" }, { status: 400 });
   }
+  const isValidPoint = (p: unknown): p is [number, number] =>
+    Array.isArray(p) &&
+    p.length >= 2 &&
+    typeof p[0] === "number" && Number.isFinite(p[0]) && Math.abs(p[0]) <= 180 &&
+    typeof p[1] === "number" && Number.isFinite(p[1]) && Math.abs(p[1]) <= 90;
+  if (!rawCoords.every(isValidPoint)) {
+    return Response.json({ error: "coordinates must be [lng, lat] pairs of finite numbers" }, { status: 400 });
+  }
+  const validCoords = rawCoords as [number, number][]; // [[lng, lat], ...]
 
-  // バウンディングボックスを計算（500mバッファ付き）
+  // バウンディングボックスを計算（500mバッファ付き）。広すぎる範囲はOverpassへ投げない
+  let spanLat = 0;
+  let spanLng = 0;
+  {
+    let lo = Infinity, hi = -Infinity, loX = Infinity, hiX = -Infinity;
+    for (const [lng, lat] of validCoords) {
+      if (lat < lo) lo = lat;
+      if (lat > hi) hi = lat;
+      if (lng < loX) loX = lng;
+      if (lng > hiX) hiX = lng;
+    }
+    spanLat = hi - lo;
+    spanLng = hiX - loX;
+  }
+  if (spanLat > MAX_BBOX_SPAN_DEG || spanLng > MAX_BBOX_SPAN_DEG) {
+    return Response.json({ error: "route area is too large" }, { status: 400 });
+  }
+
+  // 点が多すぎるときは等間隔に間引く（最後の点は残す）
+  let coords = validCoords;
+  if (coords.length > MAX_COORD_POINTS) {
+    const step = Math.ceil(coords.length / MAX_COORD_POINTS);
+    coords = coords.filter((_, i) => i % step === 0);
+    const last = validCoords[validCoords.length - 1];
+    if (coords[coords.length - 1] !== last) coords.push(last);
+  }
+
   const lats = coords.map(([, lat]) => lat);
   const lngs = coords.map(([lng]) => lng);
   const BUFFER = 0.005; // 約500m
@@ -170,7 +224,7 @@ out body;
   const NUM_SEGMENTS = 5;
   const segmentSize = Math.ceil(coords.length / NUM_SEGMENTS);
   const picked = new Set<string>();
-  const spots: RouteSpot[] = [];
+  const segmentSpots: RouteSpot[][] = [];
 
   for (let seg = 0; seg < NUM_SEGMENTS; seg++) {
     const segStart = seg * segmentSize;
@@ -195,21 +249,38 @@ out body;
       }
     }
 
-    for (const s of segSpots) {
-      picked.add(`${s.lat},${s.lng}`);
-      spots.push(s);
+    for (const s of segSpots) picked.add(`${s.lat},${s.lng}`);
+    segmentSpots.push(segSpots);
+  }
+
+  // Placesで評価を引くのは合計8件まで。区間を順番にひとつずつ取り、区間ごとの偏りを抑える
+  const spots: RouteSpot[] = [];
+  for (let round = 0; spots.length < MAX_PLACES_LOOKUPS; round++) {
+    let added = false;
+    for (const segSpots of segmentSpots) {
+      if (spots.length >= MAX_PLACES_LOOKUPS) break;
+      if (round < segSpots.length) {
+        spots.push(segSpots[round]);
+        added = true;
+      }
     }
+    if (!added) break;
   }
 
   // 各スポットの評価をPlaces APIで並列取得
+  let limited = false;
   const spotsWithRatings: RouteSpot[] = await Promise.all(
     spots.map(async (spot) => {
-      const { rating, reviewCount, photoUrl } = await fetchSpotInfo(spot.name, spot.lat, spot.lng);
+      const { rating, reviewCount, photoUrl, limited: hitLimit } = await fetchSpotInfo(spot.name, spot.lat, spot.lng);
+      if (hitLimit) limited = true;
       return { ...spot, rating, reviewCount, photoUrl };
     })
   );
 
-  const spotsWithGoogleInfo = spotsWithRatings.filter((s) => s.rating != null || s.photoUrl);
+  // 上限超過のときは、評価・写真なしのまま正常に返す
+  const spotsWithGoogleInfo = limited
+    ? spotsWithRatings
+    : spotsWithRatings.filter((s) => s.rating != null || s.photoUrl);
 
-  return Response.json({ spots: spotsWithGoogleInfo });
+  return Response.json(limited ? { spots: spotsWithGoogleInfo, limited: true } : { spots: spotsWithGoogleInfo });
 }

@@ -427,9 +427,75 @@ function toCoreMessages(messages: IncomingMessage[]): ModelMessage[] {
   });
 }
 
+const MAX_MESSAGES = 20;
+const MAX_MESSAGE_CHARS = 3000;
+const MAX_TOTAL_CHARS = 20000;
+const MAX_OUTPUT_TOKENS = 2500;
+const CHAT_ERROR_MESSAGE =
+  "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
+
+function isIncomingMessage(m: unknown): m is IncomingMessage {
+  if (typeof m !== "object" || m === null) return false;
+  const { role, parts } = m as Record<string, unknown>;
+  if (role !== "user" && role !== "assistant") return false;
+  return (
+    Array.isArray(parts) &&
+    parts.every(
+      (p) =>
+        typeof p === "object" &&
+        p !== null &&
+        typeof (p as UIMessagePart).type === "string" &&
+        ((p as UIMessagePart).text === undefined || typeof (p as UIMessagePart).text === "string")
+    )
+  );
+}
+
 export async function POST(req: Request) {
-  const body = await req.json();
-  const messages: IncomingMessage[] = body.messages;
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "invalid JSON" }, { status: 400 });
+  }
+
+  const rawMessages = (body as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(rawMessages) || rawMessages.length === 0 || !rawMessages.every(isIncomingMessage)) {
+    return Response.json({ error: "messages must be a non-empty array of user/assistant messages" }, { status: 400 });
+  }
+
+  // 直近20件だけを使う
+  let messages: IncomingMessage[] = rawMessages.slice(-MAX_MESSAGES);
+
+  const last = messages[messages.length - 1];
+  if (last.role !== "user") {
+    return Response.json({ error: "the last message must be from the user" }, { status: 400 });
+  }
+
+  // ユーザーの発言は1件3,000字まで（ROUTE_CONTEXTのJSONも含めた長さ）。超えたら400
+  for (const m of messages) {
+    if (m.role === "user") {
+      const len = getMessageText(m).trim().length;
+      if (len === 0 || len > MAX_MESSAGE_CHARS) {
+        return Response.json({ error: `each user message must be 1-${MAX_MESSAGE_CHARS} characters` }, { status: 400 });
+      }
+    }
+  }
+
+  // AI側の過去の返答は、長すぎる分を切って本文だけ渡す（空の返答は捨てる）
+  messages = messages
+    .map((m): IncomingMessage =>
+      m.role === "assistant"
+        ? { role: "assistant", parts: [{ type: "text", text: getMessageText(m).slice(0, MAX_MESSAGE_CHARS) }] }
+        : m
+    )
+    .filter((m) => m.role === "user" || getMessageText(m).length > 0);
+
+  // 合計が20,000字を超える間は、古い順に捨てる（最新のユーザー発言は必ず残る）
+  const sizeOf = (list: IncomingMessage[]) => list.reduce((n, m) => n + getMessageText(m).length, 0);
+  while (messages.length > 1 && sizeOf(messages) > MAX_TOTAL_CHARS) messages = messages.slice(1);
+  // 先頭は必ずユーザー発言にそろえる
+  while (messages.length > 1 && messages[0].role !== "user") messages = messages.slice(1);
+
   const lastUserText = [...messages].reverse().find((message) => message.role === "user");
   const userText = lastUserText ? getMessageText(lastUserText) : "";
 
@@ -437,7 +503,15 @@ export async function POST(req: Request) {
     model: anthropic("claude-haiku-4-5-20251001"),
     system: await buildSystemPrompt(userText),
     messages: toCoreMessages(messages),
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
   });
 
-  return result.toUIMessageStreamResponse();
+  return result.toUIMessageStreamResponse({
+    // 残高不足・レート制限などはまとめて画面向けの文言にする（詳細はサーバーのログにだけ残す）
+    onError: (error) => {
+      const e = error as { name?: string; statusCode?: number; message?: string };
+      console.error("chat stream error:", e?.name, e?.statusCode, e?.message);
+      return CHAT_ERROR_MESSAGE;
+    },
+  });
 }

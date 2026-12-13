@@ -29,8 +29,12 @@ export async function GET(req: Request) {
   if (!q) {
     return Response.json({ error: "q is required" }, { status: 400 });
   }
+  if (q.length > 100) {
+    return Response.json({ error: "q is too long" }, { status: 400 });
+  }
 
-  const limit = Math.min(parseInt(searchParams.get("limit") ?? "1"), 5);
+  const parsedLimit = parseInt(searchParams.get("limit") ?? "1", 10);
+  const limit = Number.isNaN(parsedLimit) ? 1 : Math.min(Math.max(parsedLimit, 1), 5);
 
   // Photon API: prefix検索対応、鹿児島エリアにlocation biasをかける
   const url = new URL("https://photon.komoot.io/api/");
