@@ -259,12 +259,20 @@ function MapPicker({
 }) {
   const [picked, setPicked] = useState<LatLng | null>(null);
   const map = useMap();
+  // ポップアップのボタンを押した直後に、同じ操作が地図クリックとして二重に届くことがあるため抑止する
+  const ignoreClicksUntilRef = useRef(0);
   useMapEvents({
-    click: (e) => setPicked({ lat: e.latlng.lat, lng: e.latlng.lng }),
+    click: (e) => {
+      if (Date.now() < ignoreClicksUntilRef.current) return;
+      const target = e.originalEvent?.target as Element | null | undefined;
+      if (target?.closest?.(".leaflet-popup")) return;
+      setPicked({ lat: e.latlng.lat, lng: e.latlng.lng });
+    },
   });
 
   if (!picked) return null;
   const choose = (role: PickRole) => {
+    ignoreClicksUntilRef.current = Date.now() + 500;
     onPick(role, picked);
     setPicked(null);
     map.closePopup();
@@ -283,7 +291,13 @@ function MapPicker({
     cursor: "pointer",
   };
   return (
-    <Popup key={`${picked.lat},${picked.lng}`} position={[picked.lat, picked.lng]}>
+    <Popup
+      key={`${picked.lat},${picked.lng}`}
+      position={[picked.lat, picked.lng]}
+      // 右上の降灰カードや左上のズーム操作に隠れないよう、上側に余白を取って自動で動かす
+      autoPanPaddingTopLeft={[10, 100]}
+      autoPanPaddingBottomRight={[10, 40]}
+    >
       <div style={{ minWidth: "150px" }}>
         <div style={{ fontSize: "11px", color: "#6b7280", marginBottom: "2px" }}>この地点を…</div>
         <button type="button" style={{ ...btn, color: "#15803d" }} onClick={() => choose("start")}>ここを出発地に</button>

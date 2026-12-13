@@ -748,12 +748,11 @@ export default function Home() {
                   </div>
                   <div className="flex-1">
                     <LocationInput
-                      label="現在地"
+                      label="出発地"
                       placeholder="例: 鹿児島中央駅"
                       value={pointA}
                       onChange={(v) => { setPointA(v); setCoordA(null); }}
                       onSelect={(s) => { setPointA(s.display_name.split(",")[0].trim()); setCoordA(s); }}
-                      suppressSuggestions={coordA !== null && pointA === MAP_PICK_LABEL}
                     />
                   </div>
                 </div>
@@ -772,7 +771,6 @@ export default function Home() {
                         value={wp.value}
                         onChange={(v) => updateWaypointValue(i, v)}
                         onSelect={(s) => updateWaypointCoord(i, s.display_name.split(",")[0].trim(), s)}
-                        suppressSuggestions={wp.coord !== null && wp.value === MAP_PICK_LABEL}
                       />
                     </div>
                     <button
@@ -815,7 +813,6 @@ export default function Home() {
                       value={pointB}
                       onChange={(v) => { setPointB(v); setCoordB(null); }}
                       onSelect={(s) => { setPointB(s.display_name.split(",")[0].trim()); setCoordB(s); }}
-                      suppressSuggestions={coordB !== null && pointB === MAP_PICK_LABEL}
                     />
                   </div>
                 </div>
