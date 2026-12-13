@@ -31,7 +31,7 @@
   +-- /api/chat ................ Claude API にスポット情報と質問を渡して回答を得る
   +-- /api/geocode ............. 地名を緯度経度に変換する（Photon、だめなら Nominatim）
   +-- /api/route ............... 道のりを求める（OSRM）
-  +-- /api/spots-along-route ... 道のりの周りの場所を探す（Overpass API、Google Places API）
+  +-- /api/spots-along-route ... 道のりの周りの場所を探す（手元の観光・飲食データ、評価と写真は Google Places API）
   +-- /api/spot-info ........... 口コミの評価と写真を取る（Google Places API）
   +-- /api/ashfall ............. 風向き・風速を取る（Open-Meteo）
 ```
@@ -45,7 +45,7 @@
 | 地図 | Leaflet、OpenStreetMap |
 | 道のり | OSRM |
 | 地名の検索 | Photon、Nominatim |
-| 周りの場所 | Overpass API、Google Places API |
+| 周りの場所 | 手元の観光・飲食データ（鹿児島市オープンデータなど）、評価と写真は Google Places API |
 | 天気 | Open-Meteo |
 | 観光データ | 鹿児島市オープンデータ（BODIK ODCS） |
 | 公開 | Vercel |

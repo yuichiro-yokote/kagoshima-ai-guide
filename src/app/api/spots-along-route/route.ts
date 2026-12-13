@@ -1,3 +1,6 @@
+import spotsData from "@/data/kagoshima_spots.json";
+import restaurantsData from "@/data/kagoshima_restaurants.json";
+
 export type RouteSpot = {
   name: string;
   lat: number;
@@ -42,8 +45,13 @@ function distanceToRoute(lat: number, lng: number, coords: [number, number][]): 
   return minDist;
 }
 
-// Placesで評価を引くスポットの上限（1回の検索あたり）
-const MAX_PLACES_LOOKUPS = 8;
+// 1回の検索で返すスポットの上限。Placesで評価を引くのもこの件数まで
+const MAX_SPOTS = 8;
+// 道のりを分ける区間の数
+const NUM_SEGMENTS = 5;
+// 道のりからこの距離以内を「沿道」とみなす。なければ最も近い1件を、広げた距離まで探す
+const NEAR_ROUTE_M = 300;
+const FALLBACK_ROUTE_M = 1000;
 // 旧Places APIは上限超過でもHTTP 200で返し、statusに理由を入れる
 const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
 
@@ -93,14 +101,81 @@ async function fetchSpotInfo(
   }
 }
 
-function getCategory(tags: Record<string, string>): string {
-  if (tags.tourism === "attraction" || tags.tourism === "museum" || tags.historic) return "観光";
-  if (tags.tourism === "viewpoint") return "展望";
-  if (tags.amenity === "restaurant" || tags.amenity === "cafe" || tags.amenity === "fast_food" || tags.amenity === "bar") return "飲食";
-  if (tags.amenity === "convenience" || tags.amenity === "supermarket" || tags.shop) return "買い物";
-  if (tags.amenity === "toilets") return "トイレ";
-  if (tags.amenity === "parking") return "駐車場";
-  return "その他";
+type SpotEntry = { name?: unknown; category?: unknown; lat?: unknown; lng?: unknown };
+
+// tier 1: 観光 / tier 2: 厳選した飲食店 / tier 3: 歴史（文化財の一覧で、持ち運べる物も含むため後回し） / tier 4: オープンデータの飲食店
+type Candidate = { name: string; lat: number; lng: number; category: string; tier: number };
+
+function buildCandidates(): Candidate[] {
+  const out: Candidate[] = [];
+  const seen = new Set<string>();
+  const add = (e: SpotEntry, category: string, tier: number) => {
+    const { name, lat, lng } = e;
+    if (typeof name !== "string" || !name.trim()) return;
+    if (typeof lat !== "number" || !Number.isFinite(lat) || typeof lng !== "number" || !Number.isFinite(lng)) return;
+    const key = `${name.trim()}|${lat.toFixed(4)}|${lng.toFixed(4)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ name: name.trim(), lat, lng, category, tier });
+  };
+  const spotEntries = spotsData as SpotEntry[];
+  for (const e of spotEntries) {
+    if (e.category === "tourism") add(e, "観光", 1);
+  }
+  for (const e of restaurantsData as SpotEntry[]) add(e, "飲食", 2);
+  for (const e of spotEntries) {
+    if (e.category === "history") add(e, "観光", 3);
+  }
+  for (const e of spotEntries) {
+    if (e.category === "gourmet") add(e, "飲食", 4);
+  }
+  return out;
+}
+
+const CANDIDATES = buildCandidates();
+
+function haversine(aLng: number, aLat: number, bLng: number, bLat: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// 道のりを距離で等分した区間ごとの座標列を返す（点の数ではなく道のりの距離で分ける）
+function splitRoute(coords: [number, number][], numSegments: number) {
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) {
+    cum.push(cum[i - 1] + haversine(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]));
+  }
+  const total = cum[cum.length - 1];
+
+  const pointAt = (d: number): [number, number] => {
+    if (d <= 0) return coords[0];
+    if (d >= total) return coords[coords.length - 1];
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < d) i++;
+    const span = cum[i] - cum[i - 1];
+    const t = span > 0 ? (d - cum[i - 1]) / span : 0;
+    return [
+      coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t,
+      coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t,
+    ];
+  };
+
+  const segments: [number, number][][] = [];
+  for (let s = 0; s < numSegments; s++) {
+    const d0 = (total * s) / numSegments;
+    const d1 = (total * (s + 1)) / numSegments;
+    const segCoords: [number, number][] = [pointAt(d0)];
+    for (let i = 0; i < coords.length; i++) {
+      if (cum[i] > d0 && cum[i] < d1) segCoords.push(coords[i]);
+    }
+    segCoords.push(pointAt(d1));
+    segments.push(segCoords);
+  }
+  return segments;
 }
 
 export const maxDuration = 60;
@@ -127,9 +202,7 @@ export async function POST(req: Request) {
   }
   const validCoords = rawCoords as [number, number][]; // [[lng, lat], ...]
 
-  // バウンディングボックスを計算（500mバッファ付き）。広すぎる範囲はOverpassへ投げない
-  let spanLat = 0;
-  let spanLng = 0;
+  // 範囲が広すぎる検索は受け付けない
   {
     let lo = Infinity, hi = -Infinity, loX = Infinity, hiX = -Infinity;
     for (const [lng, lat] of validCoords) {
@@ -138,11 +211,9 @@ export async function POST(req: Request) {
       if (lng < loX) loX = lng;
       if (lng > hiX) hiX = lng;
     }
-    spanLat = hi - lo;
-    spanLng = hiX - loX;
-  }
-  if (spanLat > MAX_BBOX_SPAN_DEG || spanLng > MAX_BBOX_SPAN_DEG) {
-    return Response.json({ error: "route area is too large" }, { status: 400 });
+    if (hi - lo > MAX_BBOX_SPAN_DEG || hiX - loX > MAX_BBOX_SPAN_DEG) {
+      return Response.json({ error: "route area is too large" }, { status: 400 });
+    }
   }
 
   // 点が多すぎるときは等間隔に間引く（最後の点は残す）
@@ -153,131 +224,57 @@ export async function POST(req: Request) {
     const last = validCoords[validCoords.length - 1];
     if (coords[coords.length - 1] !== last) coords.push(last);
   }
+  if (coords.length === 1) coords = [coords[0], coords[0]];
 
-  const lats = coords.map(([, lat]) => lat);
-  const lngs = coords.map(([lng]) => lng);
-  const BUFFER = 0.005; // 約500m
-  const minLat = Math.min(...lats) - BUFFER;
-  const maxLat = Math.max(...lats) + BUFFER;
-  const minLng = Math.min(...lngs) - BUFFER;
-  const maxLng = Math.max(...lngs) + BUFFER;
-  const bbox = `${minLat},${minLng},${maxLat},${maxLng}`;
-
-  const query = `
-[out:json][timeout:20];
-(
-  node["tourism"~"attraction|museum|viewpoint|gallery|zoo|theme_park|artwork"](${bbox});
-  node["historic"](${bbox});
-  node["amenity"~"restaurant|cafe|fast_food|bar|ice_cream"](${bbox});
-  node["amenity"~"convenience|supermarket"](${bbox});
-  node["amenity"="toilets"](${bbox});
-);
-out body;
-`.trim();
-
-  const OVERPASS_ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://lz4.overpass-api.de/api/interpreter",
-  ];
-
-  let data;
-  for (const endpoint of OVERPASS_ENDPOINTS) {
-    const host = new URL(endpoint).hostname;
-    try {
-      const r = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "kagoshima-ai-guide/1.0",
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(9000),
-      });
-      if (!r.ok) {
-        console.error("[spots-along-route] Overpass failed:", host, r.status);
-        continue;
-      }
-      const json = await r.json();
-      if (!json || !Array.isArray(json.elements)) {
-        console.error("[spots-along-route] Overpass failed:", host, "invalid response (elements is not an array)");
-        continue;
-      }
-      data = json;
-      break;
-    } catch (e) {
-      console.error("[spots-along-route] Overpass failed:", host, e instanceof Error ? e.message : String(e));
+  // 道のりを距離で5つの区間に分け、区間ごとに手元のデータから候補を拾う
+  const segments = splitRoute(coords, NUM_SEGMENTS);
+  const picked = new Set<Candidate>();
+  const segmentSpots: Candidate[][] = segments.map((segCoords) => {
+    // 区間の範囲（外側に約1000m）に入る候補だけを細かく測る
+    const margin = FALLBACK_ROUTE_M / 111000;
+    let loLat = Infinity, hiLat = -Infinity, loLng = Infinity, hiLng = -Infinity;
+    for (const [lng, lat] of segCoords) {
+      if (lat < loLat) loLat = lat;
+      if (lat > hiLat) hiLat = lat;
+      if (lng < loLng) loLng = lng;
+      if (lng > hiLng) hiLng = lng;
     }
-  }
+    loLat -= margin; hiLat += margin; loLng -= margin * 1.2; hiLng += margin * 1.2;
 
-  if (!data || !Array.isArray(data.elements)) {
-    return Response.json({ error: "Overpass request failed" }, { status: 502 });
-  }
-
-  type OverpassElement = {
-    lat: number;
-    lon: number;
-    tags?: Record<string, string>;
-  };
-
-  const allPOIs = (data.elements as OverpassElement[])
-    .filter((el) => el.tags?.name)
-    .map((el) => ({
-      name: el.tags!.name,
-      lat: el.lat,
-      lng: el.lon,
-      category: getCategory(el.tags!),
-    }));
-
-  // ルートを区間に分割し、各区間からスポットを拾う
-  const NUM_SEGMENTS = 5;
-  const segmentSize = Math.ceil(coords.length / NUM_SEGMENTS);
-  const picked = new Set<string>();
-  const segmentSpots: RouteSpot[][] = [];
-
-  for (let seg = 0; seg < NUM_SEGMENTS; seg++) {
-    const segStart = seg * segmentSize;
-    const segEnd = Math.min((seg + 1) * segmentSize, coords.length);
-    const segCoords = coords.slice(segStart, segEnd);
-
-    // まず300m以内で探す
-    let segSpots = allPOIs
-      .filter((s) => !picked.has(`${s.lat},${s.lng}`))
-      .filter((s) => distanceToRoute(s.lat, s.lng, segCoords) <= 300)
-      .slice(0, 5);
-
-    // 見つからなければ1000mまで広げて最も近い1件を拾う
-    if (segSpots.length === 0) {
-      const nearest = allPOIs
-        .filter((s) => !picked.has(`${s.lat},${s.lng}`))
-        .map((s) => ({ ...s, dist: distanceToRoute(s.lat, s.lng, segCoords) }))
-        .filter((s) => s.dist <= 1000)
-        .sort((a, b) => a.dist - b.dist)[0];
-      if (nearest) {
-        segSpots = [{ name: nearest.name, lat: nearest.lat, lng: nearest.lng, category: nearest.category }];
-      }
+    const near: { c: Candidate; dist: number }[] = [];
+    for (const c of CANDIDATES) {
+      if (c.lat < loLat || c.lat > hiLat || c.lng < loLng || c.lng > hiLng) continue;
+      if (picked.has(c)) continue;
+      const dist = distanceToRoute(c.lat, c.lng, segCoords);
+      if (dist <= FALLBACK_ROUTE_M) near.push({ c, dist });
     }
 
-    for (const s of segSpots) picked.add(`${s.lat},${s.lng}`);
-    segmentSpots.push(segSpots);
-  }
+    let chosen = near.filter((n) => n.dist <= NEAR_ROUTE_M);
+    chosen.sort((a, b) => a.c.tier - b.c.tier || a.dist - b.dist);
+    if (chosen.length === 0) {
+      chosen = near.sort((a, b) => a.dist - b.dist).slice(0, 1);
+    }
+    // 区間をまたいで同じ場所を出さない。先に出た区間に残す
+    for (const n of chosen) picked.add(n.c);
+    return chosen.map((n) => n.c);
+  });
 
-  // Placesで評価を引くのは合計8件まで。区間を順番にひとつずつ取り、区間ごとの偏りを抑える
+  // 区間を順番にひとつずつ取り、合計MAX_SPOTS件まで。区間ごとの偏りを抑える
   const spots: RouteSpot[] = [];
-  for (let round = 0; spots.length < MAX_PLACES_LOOKUPS; round++) {
+  for (let round = 0; spots.length < MAX_SPOTS; round++) {
     let added = false;
     for (const segSpots of segmentSpots) {
-      if (spots.length >= MAX_PLACES_LOOKUPS) break;
+      if (spots.length >= MAX_SPOTS) break;
       if (round < segSpots.length) {
-        spots.push(segSpots[round]);
+        const c = segSpots[round];
+        spots.push({ name: c.name, lat: c.lat, lng: c.lng, category: c.category });
         added = true;
       }
     }
     if (!added) break;
   }
 
-  // 各スポットの評価をPlaces APIで並列取得
+  // 各スポットの評価・写真をPlaces APIで並列取得（見つからなくてもスポットは残す）
   let limited = false;
   const spotsWithRatings: RouteSpot[] = await Promise.all(
     spots.map(async (spot) => {
@@ -287,10 +284,5 @@ out body;
     })
   );
 
-  // 上限超過のときは、評価・写真なしのまま正常に返す
-  const spotsWithGoogleInfo = limited
-    ? spotsWithRatings
-    : spotsWithRatings.filter((s) => s.rating != null || s.photoUrl);
-
-  return Response.json(limited ? { spots: spotsWithGoogleInfo, limited: true } : { spots: spotsWithGoogleInfo });
+  return Response.json(limited ? { spots: spotsWithRatings, limited: true } : { spots: spotsWithRatings });
 }
