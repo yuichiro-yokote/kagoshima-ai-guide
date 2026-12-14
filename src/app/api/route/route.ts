@@ -70,12 +70,12 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error("[route] OSRM failed:", e instanceof Error ? e.message : "unknown error");
     return Response.json(
-      { error: "経路の検索サービスに接続できませんでした。時間をおいてお試しください。" },
+      { error: "経路の検索サービスに接続できませんでした。時間をおいて、もう一度お試しください。" },
       { status: 502 },
     );
   }
   if (data.code !== "Ok" || !data.routes?.length) {
-    return Response.json({ error: "経路が見つかりませんでした" }, { status: 404 });
+    return Response.json({ error: "経路が見つかりませんでした。出発地と目的地を変えてお試しください。" }, { status: 404 });
   }
 
   type Leg = { distance: number; duration: number };

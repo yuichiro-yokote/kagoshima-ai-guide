@@ -120,11 +120,12 @@ export default function LocationInput({ label, placeholder, value, onChange, onS
           }}
           onFocus={() => suggestions.length > 0 && setIsOpen(true)}
           placeholder={placeholder}
+          aria-label={label}
           className={`w-full px-3 py-2 text-sm ${INPUT}`}
         />
         {isFetching && (
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-sub text-xs">
-            検索中...
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-sub text-xs" role="status">
+            検索しています
           </span>
         )}
       </div>

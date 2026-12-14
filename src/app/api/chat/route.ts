@@ -434,7 +434,7 @@ const MAX_MESSAGE_CHARS = 3000;
 const MAX_TOTAL_CHARS = 20000;
 const MAX_OUTPUT_TOKENS = 2500;
 const CHAT_ERROR_MESSAGE =
-  "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
+  "AIチャットが混み合っているか、利用上限に達しています。時間をおいて、もう一度お試しください。";
 
 function isIncomingMessage(m: unknown): m is IncomingMessage {
   if (typeof m !== "object" || m === null) return false;

@@ -61,6 +61,17 @@ body {
   background: var(--color-line-strong);
 }
 
+/* 待ち時間の文言：ゆっくり明るさが変わるだけ。動きを減らす設定のときは止める */
+@media (prefers-reduced-motion: no-preference) {
+  .loading-text {
+    animation: loading-pulse 1.8s ease-in-out infinite;
+  }
+}
+@keyframes loading-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}
+
 /* チャットのマークダウン（吹き出しなしで列の幅いっぱいに出す） */
 .prose-chat {
   line-height: 1.7;

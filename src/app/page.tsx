@@ -9,10 +9,11 @@ import LocationInput from "@/components/LocationInput";
 import Markdown from "react-markdown";
 import featuredSpotsData from "@/data/featured_spots.json";
 import {
-  ChatIcon, SearchIcon, MapIcon, MapPinIcon, RouteIcon, ChevronRightIcon, ArrowRightIcon,
+  ChatIcon, SearchIcon, MapIcon, MapPinIcon, RouteIcon, ChevronRightIcon,
 } from "@/components/Icons";
 import { SpotRow, GoogleMapsAttribution, hasGoogleContent } from "@/components/SpotRow";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, FOCUS_RING, HEADER_IMAGE } from "@/components/ui";
+import { RouteTable } from "@/components/RouteTable";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, FOCUS_RING, HEADER_IMAGE, LOADING_TEXT } from "@/components/ui";
 
 const Map = dynamicImport(() => import("@/components/Map"), { ssr: false });
 
@@ -63,10 +64,15 @@ type Waypoint = { value: string; coord: { lat: number; lng: number } | null };
 const MAX_WAYPOINTS = 3;
 const MAX_CHAT_SPOT_ROWS = 6;
 
-const CHAT_ERROR_TEXT = "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
-const PLACES_LIMITED_TEXT = "評価・写真は本日の上限に達したため表示できません。";
+const CHAT_ERROR_TEXT = "AIチャットが混み合っているか、利用上限に達しています。時間をおいて、もう一度お試しください。";
+const PLACES_LIMITED_TEXT = "評価と写真は、本日の取得上限に達したため表示していません。";
 
-const ROUTE_FALLBACK_ERROR = "経路の検索に失敗しました。時間をおいてお試しください。";
+const ASHFALL_ERROR_TEXT = "降灰データを取得できませんでした。時間をおいて、もう一度お試しください。";
+const ROUTE_FALLBACK_ERROR = "経路を検索できませんでした。時間をおいて、もう一度お試しください。";
+const SPOTS_ERROR_TEXT = "スポットを取得できませんでした。時間をおいて、もう一度検索してください。";
+
+// 画面にそのまま出してよいエラー（それ以外の例外は一般的な文言に置き換える）
+class UserFacingError extends Error {}
 
 // 失敗レスポンスの本文が空・非JSONでも落ちないようにエラー文言を取り出す
 async function readErrorMessage(res: Response): Promise<string> {
@@ -152,6 +158,7 @@ export default function Home() {
   const [isSpotsLoading, setIsSpotsLoading] = useState(false);
   const [enabledCategories, setEnabledCategories] = useState<Set<Category>>(new Set(DEFAULT_CATEGORIES));
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [spotsError, setSpotsError] = useState(false);
   const [isRouteLoading, setIsRouteLoading] = useState(false);
 
   const [sortBy, setSortBy] = useState<SortBy>("none");
@@ -210,11 +217,11 @@ export default function Home() {
     if (ashFallData) return;
     fetch("/api/ashfall")
       .then((r) => {
-        if (!r.ok) throw new Error("データ取得失敗");
+        if (!r.ok) throw new Error(ASHFALL_ERROR_TEXT);
         return r.json();
       })
       .then((d) => setAshFallData(d))
-      .catch((e) => setAshFallError(e.message));
+      .catch(() => setAshFallError(ASHFALL_ERROR_TEXT));
   }, [showAshFall, ashFallData]);
 
   const displayedSpots = useMemo(() => {
@@ -333,6 +340,7 @@ export default function Home() {
 
   const fetchSpotsForRoute = async (coordinates: [number, number][]) => {
     setIsSpotsLoading(true);
+    setSpotsError(false);
     try {
       const spotsRes = await fetch("/api/spots-along-route", {
         method: "POST",
@@ -354,7 +362,13 @@ export default function Home() {
             photoAttribution: s.photoAttribution,
           }))
         );
+      } else {
+        setRouteSpots([]);
+        setSpotsError(true);
       }
+    } catch {
+      setRouteSpots([]);
+      setSpotsError(true);
     } finally {
       setIsSpotsLoading(false);
     }
@@ -411,7 +425,7 @@ export default function Home() {
       label === MAP_PICK_LABEL && coord ? `${label}（緯度${coord.lat.toFixed(4)}・経度${coord.lng.toFixed(4)}）` : label;
     const resolvedWaypoints = waypoints.filter((w) => w.coord);
     const waypointStr = resolvedWaypoints.length > 0
-      ? `（経由: ${resolvedWaypoints.map((w) => describePoint(w.value, w.coord)).join(" → ")}）`
+      ? `（経由: ${resolvedWaypoints.map((w) => describePoint(w.value, w.coord)).join("、")}）`
       : "";
     const spotLines = routeSpots
       .map((s) => {
@@ -423,7 +437,7 @@ export default function Home() {
       .join("\n");
     const spareLabel = spareTime === "10" ? "約10分" : spareTime === "30" ? "約30分" : spareTime === "60" ? "約1時間" : "1時間以上";
     const spareAdvice = spareTime === "10" ? "テイクアウトやちょっとした景観スポットなど、さっと寄れる場所を中心に" : spareTime === "30" ? "カフェやお土産屋、小さな名所など、短時間で楽しめる場所を中心に" : spareTime === "60" ? "飲食店でのランチや庭園、博物館など、じっくり楽しめる場所を中心に" : "本格的な観光地や体験型施設、複数スポットの周遊も含めて幅広く";
-    const prompt = `${describePoint(pointA, coordA)}から${describePoint(pointB, coordB)}まで${waypointStr}、余裕時間${spareLabel}でおすすめの寄り道を教えて！<!--ROUTE_CONTEXT${JSON.stringify({ distKm, drivingMin, spareLabel, spareAdvice, spotLines })}ROUTE_CONTEXT-->`;
+    const prompt = `${describePoint(pointA, coordA)}から${describePoint(pointB, coordB)}まで${waypointStr}の経路で、寄り道に使える時間は${spareLabel}です。経路沿いのおすすめのスポットを教えてください。<!--ROUTE_CONTEXT${JSON.stringify({ distKm, drivingMin, spareLabel, spareAdvice, spotLines })}ROUTE_CONTEXT-->`;
     setMode("chat");
     setSpMapOpen(false);
     sendMessage({ text: prompt });
@@ -439,12 +453,12 @@ export default function Home() {
     try {
       const resolvedA = coordA ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointA)}`);
-        if (!res.ok) throw new Error(`地点A: ${await readErrorMessage(res)}`);
+        if (!res.ok) throw new UserFacingError(`出発地: ${await readErrorMessage(res)}`);
         return res.json();
       })();
       const resolvedB = coordB ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointB)}`);
-        if (!res.ok) throw new Error(`地点B: ${await readErrorMessage(res)}`);
+        if (!res.ok) throw new UserFacingError(`目的地: ${await readErrorMessage(res)}`);
         return res.json();
       })();
 
@@ -455,7 +469,7 @@ export default function Home() {
           .map(async (w) => {
             if (w.coord) return { ...w.coord, name: w.value };
             const res = await fetch(`/api/geocode?q=${encodeURIComponent(w.value)}`);
-            if (!res.ok) throw new Error(`経由地「${w.value}」: ${await readErrorMessage(res)}`);
+            if (!res.ok) throw new UserFacingError(`経由地「${w.value}」: ${await readErrorMessage(res)}`);
             const data = await res.json();
             return { ...data, name: w.value };
           })
@@ -468,16 +482,16 @@ export default function Home() {
       const routeRes = await fetch(
         `/api/route?latA=${resolvedA.lat}&lngA=${resolvedA.lng}&latB=${resolvedB.lat}&lngB=${resolvedB.lng}${waypointsParam}`
       );
-      if (!routeRes.ok) throw new Error(await readErrorMessage(routeRes));
+      if (!routeRes.ok) throw new UserFacingError(await readErrorMessage(routeRes));
       const routeData = await routeRes.json();
       const routes: RouteData[] = routeData.routes;
       setAllRoutes(routes);
       setSelectedRouteIndex(0);
 
-      // 最初のルートでスポット検索
+      // 最初の経路でスポット検索
       await fetchSpotsForRoute(routes[0].coordinates);
     } catch (err) {
-      setRouteError(err instanceof Error ? err.message : "エラーが発生しました");
+      setRouteError(err instanceof UserFacingError ? err.message : ROUTE_FALLBACK_ERROR);
     } finally {
       setIsRouteLoading(false);
     }
@@ -588,7 +602,7 @@ export default function Home() {
                             type="button"
                             onClick={() => { sendMessage({ text }); }}
                             disabled={isLoading}
-                            className={`flex w-full min-h-[44px] items-center justify-between gap-3 py-2.5 text-left text-sm text-ink hover:bg-ground disabled:opacity-60 disabled:cursor-not-allowed transition-colors ${FOCUS_RING}`}
+                            className={`flex w-full min-h-[44px] items-center justify-between gap-3 py-2.5 text-left text-sm text-ink hover:bg-ground disabled:text-ink-sub disabled:cursor-not-allowed transition-colors ${FOCUS_RING}`}
                           >
                             <span className="leading-snug">{text}</span>
                             <ChevronRightIcon size={16} className="shrink-0 text-ink-sub" />
@@ -597,11 +611,11 @@ export default function Home() {
                       ))}
                     </ul>
                     <p className="mt-5 text-sm text-ink">
-                      経路沿いのスポットを探すときは
+                      経路沿いのスポットは
                       <button type="button" onClick={() => selectTab("route")} className={`mx-0.5 font-medium text-primary underline underline-offset-2 hover:text-primary-hover ${FOCUS_RING}`}>
                         経路検索
                       </button>
-                      へ
+                      で探せます。
                     </p>
                     <p className="mt-6 text-xs text-ink-sub">回答は生成AIによるものです。営業時間や料金は公式サイトでご確認ください。</p>
                   </div>
@@ -642,14 +656,7 @@ export default function Home() {
                   );
                 })}
                 {isLoading && messages[messages.length - 1]?.role !== "assistant" && (
-                  <div className="text-sm text-ink-sub flex items-center gap-2" role="status">
-                    <span className="flex gap-1" aria-hidden="true">
-                      <span className="w-2 h-2 bg-line-strong rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                      <span className="w-2 h-2 bg-line-strong rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                      <span className="w-2 h-2 bg-line-strong rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-                    </span>
-                    考え中...
-                  </div>
+                  <p className={`text-sm text-ink-sub ${LOADING_TEXT}`} role="status">回答を作成しています</p>
                 )}
                 {error && (
                   <div className="rounded-panel border border-accent bg-surface px-4 py-3 text-sm text-accent">
@@ -667,7 +674,7 @@ export default function Home() {
                   <input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={isPhone ? "例: 天文館のランチは？" : "鹿児島の観光について質問してください..."}
+                    placeholder="例: 天文館のランチは？"
                     aria-label="質問を入力"
                     className={`flex-1 min-w-0 px-3 md:px-4 py-2.5 text-sm ${INPUT}`}
                     disabled={isLoading}
@@ -726,7 +733,7 @@ export default function Home() {
                       type="button"
                       onClick={() => removeWaypoint(i)}
                       className="mt-7 text-ink-sub hover:text-accent transition-colors text-xl leading-none px-1 shrink-0"
-                      aria-label={`経由地${i + 1}を削除`}
+                      aria-label={`経由地 ${i + 1}を削除`}
                     >
                       ×
                     </button>
@@ -768,7 +775,7 @@ export default function Home() {
 
                 <p className="mt-2 flex items-start gap-1.5 text-xs text-ink-sub">
                   <MapPinIcon size={16} className="shrink-0 text-ink-sub" />
-                  地図をタップして出発地・目的地を選ぶこともできます
+                  地図をタップして、出発地・目的地を選ぶこともできます
                 </p>
 
                 <div className="pt-3 space-y-2">
@@ -778,7 +785,7 @@ export default function Home() {
                     className={`${PRIMARY_BUTTON} w-full rounded-ctl px-4 py-3 text-sm font-medium flex items-center justify-center gap-2`}
                   >
                     <SearchIcon size={16} />
-                    {isRouteLoading ? "検索中..." : "経路を検索"}
+                    {isRouteLoading ? "検索しています" : "経路を検索"}
                   </button>
                   {routeError && <p className="text-accent text-sm">{routeError}</p>}
                 </div>
@@ -786,42 +793,23 @@ export default function Home() {
 
               {routeInfo && (
                 <>
-                  {allRoutes.length > 1 && (
-                    <div className="flex gap-2 mb-2">
-                      {allRoutes.map((r, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => handleSelectRoute(i)}
-                          className={`flex-1 text-xs px-2 py-2 rounded-ctl border tabular-nums transition-colors ${FOCUS_RING} ${
-                            i === selectedRouteIndex
-                              ? "bg-primary text-white border-primary"
-                              : "bg-surface text-ink border-line-strong hover:bg-ground"
-                          }`}
-                        >
-                          ルート{i + 1}: {(r.distance / 1000).toFixed(1)}km・{Math.ceil(r.durations.driving / 60)}分
-                        </button>
-                      ))}
-                    </div>
+                  <RouteTable routes={allRoutes} selectedIndex={selectedRouteIndex} onSelect={handleSelectRoute} />
+                  {isPhone && (
+                    <button
+                      type="button"
+                      onClick={() => openMapTab()}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 rounded-ctl px-3 py-2 text-sm font-medium ${SECONDARY_BUTTON}`}
+                    >
+                      <MapPinIcon size={16} />
+                      地図で見る
+                    </button>
                   )}
-                  <div className="bg-ground rounded-panel p-4 text-sm text-ink space-y-1.5 border border-line tabular-nums">
-                    <p className="font-bold">距離: {(routeInfo.distance / 1000).toFixed(1)} km</p>
-                    <p>車: 約 {Math.ceil(routeInfo.durations.driving / 60)} 分</p>
-                    <p>自転車: 約 {Math.ceil(routeInfo.durations.cycling / 60)} 分</p>
-                    <p>徒歩: 約 {Math.ceil(routeInfo.durations.foot / 60)} 分</p>
-                    {isPhone && (
-                      <button
-                        type="button"
-                        onClick={() => openMapTab()}
-                        className={`mt-3! w-full inline-flex items-center justify-center gap-1.5 rounded-ctl px-3 py-2 text-sm font-medium ${SECONDARY_BUTTON}`}
-                      >
-                        <MapPinIcon size={16} />
-                        地図で見る
-                      </button>
-                    )}
-                  </div>
                   {isSpotsLoading && (
-                    <div className="text-sm text-ink-sub py-2">スポットを検索中...</div>
+                    <p className={`py-2 text-sm text-ink-sub ${LOADING_TEXT}`} role="status">スポットを探しています</p>
+                  )}
+                  {spotsError && !isSpotsLoading && <p className="py-1 text-sm text-accent">{SPOTS_ERROR_TEXT}</p>}
+                  {!spotsError && !isSpotsLoading && routeSpots.length === 0 && (
+                    <p className="py-1 text-sm text-ink-sub">この経路の近くに、表示できるスポットが見つかりませんでした。</p>
                   )}
                   {placesLimited && (
                     <p className="text-xs text-ink-sub py-1">{PLACES_LIMITED_TEXT}</p>
@@ -845,7 +833,8 @@ export default function Home() {
                               onChange={(e) => {
                                 setEnabledCategories((prev) => {
                                   const next = new Set(prev);
-                                  e.target.checked ? next.add(cat) : next.delete(cat);
+                                  if (e.target.checked) next.add(cat);
+                                  else next.delete(cat);
                                   return next;
                                 });
                               }}
@@ -858,10 +847,12 @@ export default function Home() {
 
                       <div className="mt-3 space-y-2">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs text-ink-sub shrink-0">並び替え:</span>
+                          <span className="text-xs text-ink-sub shrink-0">並び替え</span>
                           {(["none", "rating", "reviewCount"] as SortBy[]).map((s) => (
                             <button
                               key={s}
+                              type="button"
+                              aria-pressed={sortBy === s}
                               onClick={() => setSortBy(s)}
                               className={`text-xs px-2.5 py-1 rounded-ctl border transition-colors ${FOCUS_RING} ${
                                 sortBy === s
@@ -869,7 +860,7 @@ export default function Home() {
                                   : "bg-surface text-ink border-line-strong hover:bg-ground"
                               }`}
                             >
-                              {s === "none" ? "デフォルト" : s === "rating" ? "評価順" : "口コミ数順"}
+                              {s === "none" ? "標準" : s === "rating" ? "評価順" : "口コミ数順"}
                             </button>
                           ))}
                         </div>
@@ -885,10 +876,11 @@ export default function Home() {
                       </div>
 
                       <div className="mt-3 space-y-2">
-                        <label className="block text-sm font-medium text-ink">
-                          寄り道に使える余裕時間
+                        <label htmlFor="spare-time" className="block text-sm font-medium text-ink">
+                          寄り道に使える時間
                         </label>
                         <select
+                          id="spare-time"
                           value={spareTime}
                           onChange={(e) => setSpareTime(e.target.value)}
                           className={`w-full px-3 py-2 text-sm ${INPUT}`}
@@ -904,11 +896,14 @@ export default function Home() {
                         onClick={handleAskAI}
                         className={`mt-3 w-full ${PRIMARY_BUTTON} rounded-ctl px-4 py-3 text-sm font-medium`}
                       >
-                        AIにこの経路のおすすめを聞く
+                        この経路沿いのおすすめを聞く
                       </button>
 
                       {/* スポット一覧 */}
                       <div className="mt-3">
+                        {displayedSpots.length === 0 && (
+                          <p className="py-2 text-sm text-ink-sub">条件に合うスポットがありません。分類や絞り込みを変えてください。</p>
+                        )}
                         <ul className="border-t border-line">
                           {displayedSpots.map((spot, i) => {
                             const alreadyAdded = waypoints.some((w) => w.coord?.lat === spot.lat && w.coord?.lng === spot.lng);
@@ -933,7 +928,7 @@ export default function Home() {
                                         : "text-primary border-line-strong hover:bg-primary-tint"
                                     }`}
                                   >
-                                    {alreadyAdded ? "経由済み" : "＋ 経由"}
+                                    {alreadyAdded ? "追加済み" : "経由地に追加"}
                                   </button>
                                 }
                               />
@@ -950,7 +945,7 @@ export default function Home() {
               {!routeInfo && !isRouteLoading && (
                 <div className="pt-4 space-y-4">
                   <div>
-                    <p className="text-xs font-medium text-ink-sub mb-2">例から試す（入力欄に入ります）</p>
+                    <p className="text-xs font-medium text-ink-sub mb-2">入力例（選ぶと入力欄に入ります）</p>
                     <div className="flex flex-col gap-2">
                       {EXAMPLE_ROUTES.map((ex) => (
                         <button
@@ -961,16 +956,16 @@ export default function Home() {
                         >
                           <RouteIcon size={16} className="shrink-0 text-primary" />
                           <span>{ex.a}</span>
-                          <ArrowRightIcon size={16} className="shrink-0 text-ink-sub" />
+                          <span className="text-ink-sub">から</span>
                           <span>{ex.b}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                   <p className="text-xs text-ink-sub leading-relaxed bg-ground border border-line rounded-panel px-3.5 py-2.5">
-                    出発地と目的地を入れると、経路沿いのスポットを探せます。気になる場所は
-                    <button type="button" onClick={() => selectTab("chat")} className="text-primary font-medium underline underline-offset-2 hover:text-primary-hover mx-0.5">チャットで相談</button>
-                    もできます。
+                    出発地と目的地を入力すると、経路沿いのスポットを探せます。場所の相談は
+                    <button type="button" onClick={() => selectTab("chat")} className={`text-primary font-medium underline underline-offset-2 hover:text-primary-hover mx-0.5 ${FOCUS_RING}`}>チャット</button>
+                    でもできます。
                   </p>
                 </div>
               )}
@@ -1017,7 +1012,7 @@ export default function Home() {
             <span className="min-w-0">
               <span className="block text-xs font-bold text-ink">降灰シミュレーション</span>
               <span className="block text-xs leading-snug text-ink-sub">桜島の降灰予測（風向き）を地図に表示</span>
-              {ashFallLoading && <span className="block text-xs text-ink-sub">取得中...</span>}
+              {ashFallLoading && <span className={`block text-xs text-ink-sub ${LOADING_TEXT}`} role="status">取得しています</span>}
               {ashFallData && showAshFall && (
                 <span className="block text-xs text-ink-sub tabular-nums">
                   風速 {ashFallData.windSpeed.toFixed(1)}m/s・{ashFallData.windDirection}°
@@ -1039,7 +1034,7 @@ export default function Home() {
               <span>{toast.message}</span>
               {toast.showRouteLink && (
                 <button type="button" onClick={() => selectTab("route")} className="shrink-0 whitespace-nowrap font-medium text-white underline underline-offset-2">
-                  経路検索へ
+                  経路検索を開く
                 </button>
               )}
             </div>

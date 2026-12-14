@@ -318,9 +318,9 @@ function MapPicker({
       autoPanPaddingBottomRight={[10, 40]}
     >
       <div style={{ minWidth: "150px" }}>
-        <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を…</div>
-        <button type="button" style={btn} onClick={() => choose("start")}>ここを出発地に</button>
-        <button type="button" style={btn} onClick={() => choose("goal")}>ここを目的地に</button>
+        <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を設定</div>
+        <button type="button" style={btn} onClick={() => choose("start")}>出発地にする</button>
+        <button type="button" style={btn} onClick={() => choose("goal")}>目的地にする</button>
         {canAddWaypoint && (
           <button type="button" style={btn} onClick={() => choose("waypoint")}>経由地に追加</button>
         )}
@@ -389,7 +389,6 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
     <>
       {visible.map((spot, i) => {
         const category = spot.category ?? (KNOWN_CATEGORIES.has(spot.description) ? spot.description : undefined);
-        const isCategory = Boolean(category);
         return (
           <Marker
             key={`${spot.name}-${i}`}
@@ -620,7 +619,6 @@ export default function Map({
   spots,
   route,
   altRoutes,
-  altRouteLabels,
   selectedRouteLabel,
   onSelectRoute,
   start,
@@ -636,7 +634,6 @@ export default function Map({
   spots: Spot[];
   route?: [number, number][] | null;
   altRoutes?: RouteLabel[] | null;
-  altRouteLabels?: string[];
   selectedRouteLabel?: string;
   onSelectRoute?: (index: number) => void;
   start?: LatLng | null;
@@ -693,12 +690,12 @@ export default function Map({
       )}
       {start && (
         <Marker position={[start.lat, start.lng]} icon={startIcon}>
-          <Popup>出発地点</Popup>
+          <Popup>出発地</Popup>
         </Marker>
       )}
       {waypointMarkers && waypointMarkers.map((wp, i) => (
         <Marker key={`wp-${i}`} position={[wp.lat, wp.lng]} icon={makeWaypointIcon(i + 1)}>
-          <Popup>経由地{i + 1}: {wp.name}</Popup>
+          <Popup>経由地 {i + 1}: {wp.name}</Popup>
         </Marker>
       ))}
       {goal && (
@@ -733,7 +730,7 @@ export default function Map({
                 </span>
                 <br />
                 <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
-                  ※気象データを基にした近似表示です
+                  気象データをもとにした近似表示です
                 </span>
               </div>
             </Popup>

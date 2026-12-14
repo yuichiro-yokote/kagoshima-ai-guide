@@ -91,12 +91,12 @@ export async function GET(req: Request) {
       // 両方とも失敗した場合のみ502。Photonが正常に「0件」を返していれば404のまま
       if (photonFailed) {
         return Response.json(
-          { error: "場所の検索サービスに接続できませんでした。時間をおいてお試しください。" },
+          { error: "場所の検索サービスに接続できませんでした。時間をおいて、もう一度お試しください。" },
           { status: 502 },
         );
       }
     }
-    return Response.json({ error: "場所が見つかりませんでした" }, { status: 404 });
+    return Response.json({ error: "場所が見つかりませんでした。別の名前や住所でお試しください。" }, { status: 404 });
   }
 
   const results = features.map((f) => ({
