@@ -1,7 +1,7 @@
-// 線画アイコン（Lucide系の形状。外部ライブラリは使わずインラインSVGで統一）
+// 線画アイコン（Lucide系の形状。外部ライブラリは使わずインラインSVGで統一）。線の太さは2で固定、サイズは16/20のみ使う
 import type { ReactNode } from "react";
 
-function Svg({ size = 15, className, children }: { size?: number; className?: string; children: ReactNode }) {
+function Svg({ size = 16, className, children }: { size?: number; className?: string; children: ReactNode }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

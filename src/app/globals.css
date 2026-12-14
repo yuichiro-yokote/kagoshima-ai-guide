@@ -1,16 +1,50 @@
 @import "tailwindcss";
 
-:root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+/*
+ * デザイントークン。既定のTailwindの色・角丸・影は無効にして、ここで決めた値だけを使う。
+ * 色: 主色(primary)1つ＋暖色寄りの無彩色。accentは現在地・選択中のスポット・エラー・目的地のみ。
+ * 角丸: ctl=ボタン/入力/タブ、panel=パネル/カード/ポップアップ、chip=チップ/タグ。
+ * 影: 既定はなし。float=地図に浮く部品、overlay=ポップアップ・トースト・ドロップダウン。
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-ground: #f6f4f1;
+  --color-surface: #ffffff;
+  --color-ink: #2b2926;
+  --color-ink-sub: #6b655e;
+  --color-line: #ddd8d1;
+  --color-line-strong: #8a847c;
+  --color-primary: #1e5a7a;
+  --color-primary-hover: #174a65;
+  --color-primary-tint: #e8f0f4;
+  --color-accent: #b3263e;
+
+  --radius-*: initial;
+  --radius-ctl: 6px;
+  --radius-panel: 8px;
+  --radius-chip: 4px;
+
+  --shadow-*: initial;
+  --shadow-float: 0 1px 2px rgba(43, 41, 38, 0.16);
+  --shadow-overlay: 0 4px 8px rgba(43, 41, 38, 0.16);
+
+  --font-sans: var(--font-noto-sans-jp), "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic Medium", Meiryo, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  line-height: 1.7;
+  letter-spacing: 0.02em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+::placeholder {
+  color: var(--color-ink-sub);
+  opacity: 0.8;
 }
 
 ::-webkit-scrollbar {
@@ -20,66 +54,119 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-line);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--color-line-strong);
 }
 
-/* チャットのマークダウン */
-.prose-chat h1 {
-  font-size: 1.05em;
-  font-weight: 700;
-  margin: 0.3em 0 0.1em;
-  padding-bottom: 0.1em;
-  border-bottom: 1px solid #e2e8f0;
+/* チャットのマークダウン（吹き出しなしで列の幅いっぱいに出す） */
+.prose-chat {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
-.prose-chat h2 {
-  font-size: 1em;
-  font-weight: 700;
-  margin: 0.15em 0 0;
-  color: #1e40af;
+.prose-chat > * + * {
+  margin-top: 0.75em;
 }
-.prose-chat h3 {
-  font-size: 0.95em;
+.prose-chat > * + :is(h1, h2, h3, h4) {
+  margin-top: 1.1em;
+}
+.prose-chat :is(h1, h2, h3, h4) {
+  font-size: 1.0625em;
   font-weight: 700;
-  margin: 0.15em 0 0;
-  color: #334155;
+  line-height: 1.5;
+  color: var(--color-ink);
 }
 .prose-chat p {
   margin: 0;
-  line-height: 1.2;
+  line-height: 1.7;
 }
 .prose-chat ul {
   list-style: disc;
-  padding-left: 1.25em;
+  padding-left: 1.4em;
   margin: 0;
 }
 .prose-chat ol {
   list-style: decimal;
-  padding-left: 1.25em;
+  padding-left: 1.6em;
   margin: 0;
 }
 .prose-chat li {
   margin: 0;
-  line-height: 1.15;
+  line-height: 1.6;
 }
-.prose-chat ul ul, .prose-chat ol ol, .prose-chat ul ol, .prose-chat ol ul {
-  margin: 0.1em 0;
-  padding-left: 1em;
+.prose-chat li + li {
+  margin-top: 0.25em;
+}
+.prose-chat li > :is(ul, ol) {
+  margin-top: 0.25em;
 }
 .prose-chat strong {
   font-weight: 700;
-  color: #1e293b;
+  color: var(--color-ink);
+}
+.prose-chat a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-chat a:hover {
+  color: var(--color-primary-hover);
 }
 .prose-chat hr {
-  border-color: #e2e8f0;
-  margin: 0.4em 0;
+  border-color: var(--color-line);
+  margin: 1em 0;
 }
 .prose-chat blockquote {
-  border-left: 3px solid #93c5fd;
+  border-left: 3px solid var(--color-line-strong);
   padding-left: 0.75em;
-  margin: 0.3em 0;
-  color: #475569;
+  color: var(--color-ink-sub);
+}
+
+/* 地図（Leaflet）の見た目をトークンに合わせる */
+.leaflet-container {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--color-ink);
+  background: var(--color-ground);
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 8px;
+  box-shadow: 0 4px 8px rgba(43, 41, 38, 0.16);
+  color: var(--color-ink);
+}
+.leaflet-popup-content {
+  margin: 12px 14px;
+  line-height: 1.5;
+}
+.leaflet-popup-tip {
+  box-shadow: none;
+}
+.leaflet-container a.leaflet-popup-close-button {
+  color: var(--color-ink-sub);
+}
+.leaflet-touch .leaflet-bar,
+.leaflet-bar {
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(43, 41, 38, 0.16);
+  overflow: hidden;
+}
+.leaflet-bar a,
+.leaflet-bar a:hover {
+  color: var(--color-ink);
+  border-bottom-color: var(--color-line);
+}
+.leaflet-touch .leaflet-bar a:first-child,
+.leaflet-touch .leaflet-bar a:last-child {
+  border-radius: 0;
+}
+.leaflet-control-attribution {
+  background: var(--color-surface) !important;
+  color: var(--color-ink-sub);
+  border-top-left-radius: 4px;
+}
+.leaflet-control-attribution a {
+  color: var(--color-primary);
 }

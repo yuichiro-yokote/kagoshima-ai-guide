@@ -5,48 +5,82 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap, useM
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-const spotIcon = L.icon({
-  iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-  shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-});
+// globals.css の @theme と同じ値（Leafletのスタイル指定はCSS変数が使えない箇所があるため定数で持つ）
+const COLOR = {
+  ink: "#2b2926",
+  inkSub: "#6b655e",
+  line: "#ddd8d1",
+  lineStrong: "#8a847c",
+  surface: "#ffffff",
+  primary: "#1e5a7a",
+  accent: "#b3263e",
+};
+const FLOAT_SHADOW = "0 1px 2px rgba(43,41,38,0.16)";
 
-const CATEGORY_STYLE: Record<string, { color: string; emoji: string }> = {
-  観光: { color: "#ea580c", emoji: "🏛" },
-  文化財: { color: "#92400e", emoji: "🏯" },
-  展望: { color: "#7c3aed", emoji: "🔭" },
-  飲食: { color: "#dc2626", emoji: "🍜" },
-  買い物: { color: "#16a34a", emoji: "🛍" },
-  トイレ: { color: "#2563eb", emoji: "🚻" },
-  駐車場: { color: "#6b7280", emoji: "🅿" },
-  その他: { color: "#6b7280", emoji: "📍" },
+// 地図ピンの中の線画（白・線の太さ2・16px）
+const PIN_GLYPH: Record<string, string> = {
+  // 観光・展望・文化財
+  landmark:
+    '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  // 飲食
+  utensils:
+    '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
 };
 
-function makeCategoryIcon(category: string) {
-  const style = CATEGORY_STYLE[category] ?? CATEGORY_STYLE["その他"];
+function glyphSvg(name: string) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PIN_GLYPH[name]}</svg>`;
+}
+
+// 種類は絵柄で区別し、色は主色1つ（選択中のスポットだけ差し色）
+const CATEGORY_GLYPH: Record<string, string | null> = {
+  観光: "landmark",
+  文化財: "landmark",
+  展望: "landmark",
+  飲食: "utensils",
+  買い物: null,
+  トイレ: null,
+  駐車場: null,
+  その他: null,
+};
+
+function circleIcon(bg: string, inner: string, size = 28) {
   return L.divIcon({
     className: "",
     html: `
       <div style="
-        background:${style.color};
-        width:30px;height:30px;
+        background:${bg};
+        width:${size}px;height:${size}px;
         border-radius:50%;
         display:flex;align-items:center;justify-content:center;
-        font-size:15px;
-        box-shadow:0 2px 6px rgba(0,0,0,0.3);
+        color:#fff;font-weight:700;font-size:13px;line-height:1;
+        box-shadow:${FLOAT_SHADOW};
         border:2px solid #fff;
-      ">${style.emoji}</div>`,
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    popupAnchor: [0, -18],
+      ">${inner}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -(size / 2 + 4)],
   });
 }
 
-const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_STYLE));
+function makeCategoryIcon(category: string, selected = false) {
+  const glyph = CATEGORY_GLYPH[category] ?? null;
+  const inner = glyph
+    ? glyphSvg(glyph)
+    : '<span style="display:block;width:8px;height:8px;border-radius:50%;background:#fff"></span>';
+  return circleIcon(selected ? COLOR.accent : COLOR.primary, inner);
+}
 
+const CHIP_STYLE: CSSProperties = {
+  fontSize: "12px",
+  color: COLOR.inkSub,
+  border: `1px solid ${COLOR.line}`,
+  borderRadius: "4px",
+  padding: "1px 6px",
+};
+
+const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_GLYPH));
+
+// 出発地(A)・経由地・目的地(B)のピン。文字を中に入れる
 function makeLabelIcon(label: string, color: string) {
   return L.divIcon({
     className: "",
@@ -54,13 +88,13 @@ function makeLabelIcon(label: string, color: string) {
       <div style="
         background:${color};
         color:#fff;
-        font-weight:bold;
+        font-weight:700;
         font-size:13px;
         width:28px;height:28px;
         border-radius:50% 50% 50% 0;
         transform:rotate(-45deg);
         display:flex;align-items:center;justify-content:center;
-        box-shadow:0 2px 6px rgba(0,0,0,0.3);
+        box-shadow:${FLOAT_SHADOW};
         border:2px solid #fff;
       ">
         <span style="transform:rotate(45deg)">${label}</span>
@@ -77,40 +111,22 @@ const featuredIcon = L.divIcon({
   html: `
     <div style="
       width:20px;height:20px;border-radius:50%;
-      background:#fff;border:2px solid #6366f1;
-      box-shadow:0 1px 4px rgba(15,23,42,0.35);
+      background:#fff;border:2px solid ${COLOR.primary};
+      box-shadow:${FLOAT_SHADOW};
       display:flex;align-items:center;justify-content:center;
-    "><div style="width:8px;height:8px;border-radius:50%;background:#6366f1"></div></div>`,
+    "><div style="width:8px;height:8px;border-radius:50%;background:${COLOR.primary}"></div></div>`,
   iconSize: [20, 20],
   iconAnchor: [10, 10],
   popupAnchor: [0, -12],
 });
 
-const startIcon = makeLabelIcon("A", "#16a34a");
-const goalIcon  = makeLabelIcon("B", "#dc2626");
+const startIcon = makeLabelIcon("A", COLOR.primary);
+const goalIcon = makeLabelIcon("B", COLOR.accent);
+// 桜島（降灰シミュレーションの発生源）。経路やスポットと混ざらないよう無彩色の円に1文字
+const sakurajimaIcon = circleIcon(COLOR.ink, "桜");
 
 function makeWaypointIcon(num: number) {
-  return L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        background:#7c3aed;
-        color:#fff;
-        font-weight:bold;
-        font-size:13px;
-        width:28px;height:28px;
-        border-radius:50% 50% 50% 0;
-        transform:rotate(-45deg);
-        display:flex;align-items:center;justify-content:center;
-        box-shadow:0 2px 6px rgba(0,0,0,0.3);
-        border:2px solid #fff;
-      ">
-        <span style="transform:rotate(45deg)">${num}</span>
-      </div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 28],
-    popupAnchor: [0, -30],
-  });
+  return makeLabelIcon(String(num), COLOR.primary);
 }
 
 const SAKURAJIMA: [number, number] = [31.5806, 130.6572];
@@ -282,12 +298,13 @@ function MapPicker({
     width: "100%",
     textAlign: "left",
     fontSize: "13px",
-    fontWeight: 600,
+    fontWeight: 500,
     padding: "7px 10px",
     marginTop: "4px",
-    borderRadius: "8px",
-    border: "1px solid #e5e7eb",
-    background: "#fff",
+    borderRadius: "6px",
+    border: `1px solid ${COLOR.lineStrong}`,
+    background: COLOR.surface,
+    color: COLOR.ink,
     cursor: "pointer",
   };
   return (
@@ -299,11 +316,11 @@ function MapPicker({
       autoPanPaddingBottomRight={[10, 40]}
     >
       <div style={{ minWidth: "150px" }}>
-        <div style={{ fontSize: "11px", color: "#6b7280", marginBottom: "2px" }}>この地点を…</div>
-        <button type="button" style={{ ...btn, color: "#15803d" }} onClick={() => choose("start")}>ここを出発地に</button>
-        <button type="button" style={{ ...btn, color: "#b91c1c" }} onClick={() => choose("goal")}>ここを目的地に</button>
+        <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を…</div>
+        <button type="button" style={btn} onClick={() => choose("start")}>ここを出発地に</button>
+        <button type="button" style={btn} onClick={() => choose("goal")}>ここを目的地に</button>
         {canAddWaypoint && (
-          <button type="button" style={{ ...btn, color: "#6d28d9" }} onClick={() => choose("waypoint")}>経由地に追加</button>
+          <button type="button" style={btn} onClick={() => choose("waypoint")}>経由地に追加</button>
         )}
       </div>
     </Popup>
@@ -372,25 +389,26 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
           <Marker
             key={`${spot.name}-${i}`}
             position={[spot.lat, spot.lng]}
-            icon={category ? makeCategoryIcon(category) : spotIcon}
+            icon={makeCategoryIcon(category ?? "その他", spot.name === focusedSpotName)}
+            zIndexOffset={spot.name === focusedSpotName ? 1000 : 0}
           >
             <Popup>
               <strong>{spot.name}</strong>
               {category && (
-                <span style={{ marginLeft: "6px", fontSize: "11px", color: "#6b7280" }}>
-                  {CATEGORY_STYLE[category]?.emoji} {category}
+                <span style={{ marginLeft: "6px", fontSize: "12px", color: COLOR.inkSub }}>
+                  {category}
                 </span>
               )}
               {spot.description && !KNOWN_CATEGORIES.has(spot.description) && <><br />{spot.description}</>}
               {(spot.durationMinutes || spot.tags?.length) && (
                 <div style={{ marginTop: "6px", display: "flex", gap: "4px", flexWrap: "wrap" }}>
                   {spot.durationMinutes && (
-                    <span style={{ fontSize: "11px", color: "#374151", background: "#f3f4f6", borderRadius: "999px", padding: "2px 7px" }}>
+                    <span style={CHIP_STYLE}>
                       目安{spot.durationMinutes}分
                     </span>
                   )}
                   {spot.tags?.slice(0, 4).map((tag) => (
-                    <span key={tag} style={{ fontSize: "11px", color: "#1d4ed8", background: "#dbeafe", borderRadius: "999px", padding: "2px 7px" }}>
+                    <span key={tag} style={CHIP_STYLE}>
                       {tag}
                     </span>
                   ))}
@@ -398,14 +416,14 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
               )}
               {spot.photoUrl && (
                 <div style={{ marginTop: "6px" }}>
-                  <img src={spot.photoUrl} alt={spot.name} style={{ width: "100%", borderRadius: "4px", maxHeight: "120px", objectFit: "cover" }} />
+                  <img src={spot.photoUrl} alt={spot.name} style={{ width: "100%", borderRadius: "6px", maxHeight: "120px", objectFit: "cover" }} />
                 </div>
               )}
               {spot.rating != null && (
-                <div style={{ marginTop: "4px", fontSize: "12px", color: "#b45309" }}>
+                <div style={{ marginTop: "4px", fontSize: "12px", color: COLOR.ink, fontVariantNumeric: "tabular-nums" }}>
                   {"★".repeat(Math.round(spot.rating))}{"☆".repeat(5 - Math.round(spot.rating))}
                   {" "}{spot.rating.toFixed(1)}
-                  <span style={{ color: "#6b7280" }}>（{spot.reviewCount?.toLocaleString()}件）</span>
+                  <span style={{ color: COLOR.inkSub }}>（{spot.reviewCount?.toLocaleString()}件）</span>
                 </div>
               )}
             </Popup>
@@ -423,14 +441,19 @@ function makeRouteLabelIcon(label: string, selected: boolean) {
     className: "",
     html: `
       <div style="
-        background:${selected ? "#2563eb" : "#fff"};
-        color:${selected ? "#fff" : "#374151"};
+        background:${selected ? COLOR.primary : COLOR.surface};
+        color:${selected ? "#fff" : COLOR.ink};
         font-size:14px;
         font-weight:700;
-        padding:6px 14px;
-        border-radius:20px;
-        box-shadow:0 3px 10px rgba(0,0,0,0.3);
-        border:2px solid ${selected ? "#1d4ed8" : "#9ca3af"};
+        font-variant-numeric:tabular-nums;
+        line-height:20px;
+        text-align:center;
+        box-sizing:border-box;
+        width:100%;
+        padding:5px 12px;
+        border-radius:6px;
+        box-shadow:${FLOAT_SHADOW};
+        border:1px solid ${selected ? COLOR.primary : COLOR.lineStrong};
         white-space:nowrap;
         cursor:pointer;
         pointer-events:auto;
@@ -438,6 +461,15 @@ function makeRouteLabelIcon(label: string, selected: boolean) {
     iconSize: [80, 32],
     iconAnchor: [40, 16],
   });
+}
+
+// Leafletの既定の出典（国旗つき）を、リンクだけの表記にする
+function AttributionPrefix() {
+  const map = useMap();
+  useEffect(() => {
+    map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
+  }, [map]);
+  return null;
 }
 
 function getRouteMidpoint(coords: [number, number][]): [number, number] {
@@ -490,21 +522,25 @@ export default function Map({
       className="h-full w-full"
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution='<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">地理院タイル</a>'
+        url="https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"
+        minZoom={5}
+        maxZoom={18}
+        maxNativeZoom={18}
       />
+      <AttributionPrefix />
       {altRoutes && altRoutes.map((alt, i) => (
         <Polyline
           key={`alt-${i}`}
           positions={toLatLng(alt.coordinates)}
-          pathOptions={{ color: "#9ca3af", weight: 6, opacity: 0.6, bubblingMouseEvents: false }}
+          pathOptions={{ color: COLOR.lineStrong, weight: 6, opacity: 0.7, bubblingMouseEvents: false }}
           eventHandlers={{ click: () => onSelectRoute?.(i) }}
         />
       ))}
       {route && route.length > 0 && (
         <Polyline
           positions={toLatLng(route)}
-          pathOptions={{ color: "#2563eb", weight: 6, opacity: 0.9 }}
+          pathOptions={{ color: COLOR.primary, weight: 6, opacity: 0.9 }}
         />
       )}
       {route && selectedRouteLabel && (
@@ -542,9 +578,9 @@ export default function Map({
           <Polygon
             positions={calcAshFallCone(ashFall.ashFallDirection, ashFall.windSpeed)}
             pathOptions={{
-              color: "#6b7280",
-              fillColor: "#9ca3af",
-              fillOpacity: 0.35,
+              color: COLOR.inkSub,
+              fillColor: COLOR.lineStrong,
+              fillOpacity: 0.3,
               weight: 1,
               opacity: 0.5,
               dashArray: "4 4",
@@ -553,23 +589,23 @@ export default function Map({
           >
             <Popup>
               <div style={{ fontSize: "12px", lineHeight: "1.6" }}>
-                <strong>🌋 桜島 降灰シミュレーション</strong>
+                <strong>桜島 降灰シミュレーション</strong>
                 <br />
-                風向き: {ashFall.windDirection}° → 降灰方向: {ashFall.ashFallDirection}°
+                風向き: {ashFall.windDirection}°、降灰方向: {ashFall.ashFallDirection}°
                 <br />
                 風速: {ashFall.windSpeed.toFixed(1)} m/s
                 <br />
-                <span style={{ color: "#6b7280", fontSize: "11px" }}>
+                <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
                   更新: {new Date(ashFall.updatedAt).toLocaleString("ja-JP")}
                 </span>
                 <br />
-                <span style={{ color: "#9ca3af", fontSize: "10px" }}>
+                <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
                   ※気象データを基にした近似表示です
                 </span>
               </div>
             </Popup>
           </Polygon>
-          <Marker position={SAKURAJIMA} icon={makeLabelIcon("🌋", "#dc2626")}>
+          <Marker position={SAKURAJIMA} icon={sakurajimaIcon}>
             <Popup>桜島</Popup>
           </Marker>
         </>

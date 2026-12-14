@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { INPUT } from "./ui";
 
 type Suggestion = {
   lat: number;
@@ -104,7 +105,7 @@ export default function LocationInput({ label, placeholder, value, onChange, onS
 
   return (
     <div ref={containerRef} className="relative">
-      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+      <label className="block text-sm font-medium text-ink mb-1">{label}</label>
       <div className="relative">
         <input
           value={value}
@@ -119,29 +120,29 @@ export default function LocationInput({ label, placeholder, value, onChange, onS
           }}
           onFocus={() => suggestions.length > 0 && setIsOpen(true)}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className={`w-full px-3 py-2 text-sm ${INPUT}`}
         />
         {isFetching && (
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-sub text-xs">
             検索中...
           </span>
         )}
       </div>
 
       {isOpen && suggestions.length > 0 && (
-        <ul className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden">
+        <ul className="absolute z-50 w-full mt-1 bg-surface border border-line rounded-panel shadow-overlay overflow-hidden">
           {suggestions.map((s, i) => (
             <li key={i}>
               <button
                 type="button"
                 onMouseDown={() => handleSelect(s)}
-                className="w-full text-left px-4 py-2 text-sm hover:bg-blue-50 border-b border-gray-100 last:border-0"
+                className="w-full text-left px-3 py-2 text-sm hover:bg-primary-tint border-b border-line last:border-0"
               >
-                <span className="font-medium text-gray-800">
+                <span className="font-medium text-ink">
                   {s.display_name.split(",")[0].trim()}
                 </span>
                 {s.display_name.includes(",") && (
-                  <span className="block text-xs text-gray-400 truncate">
+                  <span className="block text-xs text-ink-sub truncate">
                     {s.display_name.split(",").slice(1).join(",").trim()}
                   </span>
                 )}
