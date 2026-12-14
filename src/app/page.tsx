@@ -11,7 +11,8 @@ import featuredSpotsData from "@/data/featured_spots.json";
 import {
   ChatIcon, SearchIcon, MapIcon, MapPinIcon, RouteIcon, ChevronRightIcon, ArrowRightIcon,
 } from "@/components/Icons";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, CHIP, FOCUS_RING, HEADER_IMAGE } from "@/components/ui";
+import { SpotRow, GoogleMapsAttribution, hasGoogleContent } from "@/components/SpotRow";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, FOCUS_RING, HEADER_IMAGE } from "@/components/ui";
 
 const Map = dynamicImport(() => import("@/components/Map"), { ssr: false });
 
@@ -60,6 +61,7 @@ type SortBy = "none" | "rating" | "reviewCount";
 type Waypoint = { value: string; coord: { lat: number; lng: number } | null };
 
 const MAX_WAYPOINTS = 3;
+const MAX_CHAT_SPOT_ROWS = 6;
 
 const CHAT_ERROR_TEXT = "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
 const PLACES_LIMITED_TEXT = "評価・写真は本日の上限に達したため表示できません。";
@@ -106,11 +108,6 @@ function cleanText(text: string): string {
     .replace(/<!--ROUTE_CONTEXT.*?ROUTE_CONTEXT-->/gs, "")
     .replace(/<!--ROUTE_CONTEXT.*/gs, "")
     .trim();
-}
-
-function renderStars(rating: number) {
-  const full = Math.round(rating);
-  return "★".repeat(full) + "☆".repeat(5 - full);
 }
 
 function getSpotCategory(spot: Spot): string {
@@ -240,6 +237,32 @@ export default function Home() {
     [spots, chatSpotDetails]
   );
 
+  // 地図上でスポットを選ぶ（スマホは地図タブへ移る）
+  const selectSpotOnMap = (spot: Spot) => {
+    if (isPhone) openMapTab(spot);
+    else { setFocusedSpot(spot); setFocusKey((k) => k + 1); }
+  };
+
+  // 回答の下に出すスポットの一覧。回答に添えられたスポットに評価・写真をマージし、
+  // 本文に名前が出てくる写真つきのスポット（経路検索の結果など）も同じ一覧にまとめる（同名は1件）
+  const getChatSpotRows = (text: string): Spot[] => {
+    const rows: Spot[] = [];
+    const seen = new Set<string>();
+    for (const spot of parseSpots(text)) {
+      const detail = chatSpotDetails[spot.name];
+      if (!detail || (detail.rating == null && !detail.photoUrl) || seen.has(spot.name)) continue;
+      seen.add(spot.name);
+      rows.push({ ...spot, ...detail });
+    }
+    const cleaned = cleanText(text);
+    for (const s of [...routeSpots, ...Object.values(chatSpotDetails)]) {
+      if (!s.photoUrl || seen.has(s.name) || !cleaned.includes(s.name)) continue;
+      seen.add(s.name);
+      rows.push(s);
+    }
+    return rows.slice(0, MAX_CHAT_SPOT_ROWS);
+  };
+
   // 経由地スロット追加
   const addWaypointSlot = () => {
     if (waypoints.length >= MAX_WAYPOINTS) return;
@@ -320,7 +343,7 @@ export default function Home() {
         const spotsData = await spotsRes.json();
         if (spotsData.limited) setPlacesLimited(true);
         setRouteSpots(
-          spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string }) => ({
+          spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: Spot["photoAttribution"] }) => ({
             name: s.name,
             lat: s.lat,
             lng: s.lng,
@@ -328,6 +351,7 @@ export default function Home() {
             rating: s.rating,
             reviewCount: s.reviewCount,
             photoUrl: s.photoUrl,
+            photoAttribution: s.photoAttribution,
           }))
         );
       }
@@ -584,10 +608,7 @@ export default function Home() {
                 )}
                 {messages.map((msg) => {
                   const text = getTextContent(msg);
-                  const parsedSpots = (msg.role === "assistant" ? parseSpots(text) : []).filter((spot) => {
-                    const detail = chatSpotDetails[spot.name];
-                    return detail && (detail.rating != null || detail.photoUrl);
-                  });
+                  const rows = msg.role === "assistant" ? getChatSpotRows(text) : [];
                   if (msg.role === "user") {
                     return (
                       <div key={msg.id} className="flex justify-end">
@@ -600,64 +621,23 @@ export default function Home() {
                   return (
                     <div key={msg.id} className="min-w-0 text-base text-ink">
                       <div className="prose-chat"><Markdown>{cleanText(text)}</Markdown></div>
-                      {parsedSpots.length > 0 && (
-                        <div className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-2">
-                          {parsedSpots.slice(0, 6).map((spot, j) => (
-                            <div
-                              key={`${spot.name}-${j}`}
-                              onClick={() => { if (isPhone) openMapTab(spot); else { setFocusedSpot(spot); setFocusKey((k) => k + 1); } }}
-                              className={`rounded-panel border bg-surface px-3 py-2 cursor-pointer hover:bg-ground transition-colors ${focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat ? "border-accent ring-1 ring-accent" : "border-line"}`}
-                            >
-                              <div className="min-w-0">
-                                <div className="text-sm font-bold text-ink truncate">{spot.name}</div>
-                                <div className="mt-1 flex flex-wrap gap-1.5">
-                                  <span className={CHIP}>{getSpotCategory(spot)}</span>
-                                  {spot.durationMinutes && (
-                                    <span className={`${CHIP} tabular-nums`}>目安{spot.durationMinutes}分</span>
-                                  )}
-                                  {spot.tags?.slice(0, 4).map((tag) => (
-                                    <span key={tag} className={CHIP}>{tag}</span>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
+                      {rows.length > 0 && (
+                        <div className="mt-3">
+                          <ul className="border-t border-line">
+                            {rows.map((spot, j) => (
+                              <SpotRow
+                                key={`${spot.name}-${j}`}
+                                spot={spot}
+                                category={getSpotCategory(spot)}
+                                selected={focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat}
+                                onSelect={() => selectSpotOnMap(spot)}
+                              />
+                            ))}
+                          </ul>
+                          {hasGoogleContent(rows) && <GoogleMapsAttribution />}
                         </div>
                       )}
-                      {isPhone && parsedSpots.length > 0 && showOnMapButton}
-                      {(() => {
-                        const cleaned = cleanText(text);
-                        const allAvailable = [
-                          ...routeSpots.filter((s) => s.photoUrl),
-                          ...Object.values(chatSpotDetails).filter((s) => s.photoUrl),
-                        ];
-                        const seen = new Set<string>();
-                        const mentioned = allAvailable.filter((s) => {
-                          if (seen.has(s.name) || !cleaned.includes(s.name)) return false;
-                          seen.add(s.name);
-                          return true;
-                        });
-                        if (mentioned.length === 0) return null;
-                        return (
-                          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-                            {mentioned.map((s, j) => (
-                              <div
-                                key={j}
-                                onClick={() => { if (isPhone) openMapTab(s); else { setFocusedSpot(s); setFocusKey((k) => k + 1); } }}
-                                className={`shrink-0 w-36 rounded-panel border overflow-hidden bg-surface hover:bg-ground transition-colors cursor-pointer ${focusedSpot?.name === s.name && focusedSpot?.lat === s.lat ? "border-accent ring-1 ring-accent" : "border-line"}`}
-                              >
-                                <img src={s.photoUrl} alt={s.name} className="w-full h-24 object-cover" />
-                                <div className="px-2 py-1.5">
-                                  <p className="text-xs font-bold text-ink truncate">{s.name}</p>
-                                  {s.rating != null && (
-                                    <p className="text-xs text-ink tabular-nums">★{s.rating.toFixed(1)} <span className="text-ink-sub">({s.reviewCount?.toLocaleString()}件)</span></p>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      })()}
+                      {isPhone && rows.length > 0 && showOnMapButton}
                     </div>
                   );
                 })}
@@ -928,23 +908,22 @@ export default function Home() {
                       </button>
 
                       {/* スポット一覧 */}
-                      <div className="mt-3 space-y-2">
-                        {displayedSpots.map((spot, i) => {
-                          const alreadyAdded = waypoints.some((w) => w.coord?.lat === spot.lat && w.coord?.lng === spot.lng);
-                          const atLimit = waypoints.length >= MAX_WAYPOINTS && !waypoints.some((w) => !w.coord);
-                          return (
-                            <div key={`${spot.name}-${i}`} onClick={() => { if (isPhone) openMapTab(spot); else { setFocusedSpot(spot); setFocusKey((k) => k + 1); } }} className={`bg-surface rounded-panel border flex overflow-hidden transition-colors cursor-pointer hover:bg-ground ${focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat ? "border-accent ring-1 ring-accent" : "border-line"}`}>
-                              {spot.photoUrl && (
-                                <img src={spot.photoUrl} alt={spot.name} className="w-20 h-20 object-cover shrink-0" />
-                              )}
-                              <div className="flex-1 px-3 py-2 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="text-sm font-bold text-ink truncate">{spot.name}</span>
-                                  </div>
+                      <div className="mt-3">
+                        <ul className="border-t border-line">
+                          {displayedSpots.map((spot, i) => {
+                            const alreadyAdded = waypoints.some((w) => w.coord?.lat === spot.lat && w.coord?.lng === spot.lng);
+                            const atLimit = waypoints.length >= MAX_WAYPOINTS && !waypoints.some((w) => !w.coord);
+                            return (
+                              <SpotRow
+                                key={`${spot.name}-${i}`}
+                                spot={spot}
+                                category={spot.description}
+                                selected={focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat}
+                                onSelect={() => selectSpotOnMap(spot)}
+                                action={
                                   <button
                                     type="button"
-                                    onClick={(e) => { e.stopPropagation(); addWaypointFromSpot(spot); }}
+                                    onClick={() => addWaypointFromSpot(spot)}
                                     disabled={alreadyAdded || atLimit}
                                     className={`shrink-0 text-xs px-2 py-1 rounded-ctl border transition-colors ${FOCUS_RING} ${
                                       alreadyAdded
@@ -956,22 +935,12 @@ export default function Home() {
                                   >
                                     {alreadyAdded ? "経由済み" : "＋ 経由"}
                                   </button>
-                                </div>
-                                <div className="mt-0.5 flex items-center gap-2">
-                                  <span className="text-xs text-ink-sub">{spot.description}</span>
-                                  {spot.rating != null ? (
-                                    <span className="text-xs text-ink tabular-nums">
-                                      {renderStars(spot.rating)} {spot.rating.toFixed(1)}
-                                      <span className="text-ink-sub ml-1">({spot.reviewCount?.toLocaleString()}件)</span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-xs text-ink-sub">評価なし</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                                }
+                              />
+                            );
+                          })}
+                        </ul>
+                        {hasGoogleContent(displayedSpots) && <GoogleMapsAttribution />}
                       </div>
                     </div>
                   )}

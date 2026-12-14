@@ -175,3 +175,17 @@ body {
 .tile-quiet {
   filter: grayscale(0.9) contrast(0.65) brightness(1.12);
 }
+
+/*
+ * Googleが定めるテキスト表記「Google Maps」の書式（Places APIの帰属表示の規定）。
+ * Roboto・標準の太さ・グレー(#5E5E5E)・12px。色・大きさ・字体は変えない。
+ */
+.attr-google-maps {
+  font-family: Roboto, sans-serif;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: 0;
+  color: #5e5e5e;
+  white-space: nowrap;
+}

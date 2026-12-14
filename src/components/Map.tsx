@@ -172,6 +172,8 @@ export type Spot = {
   rating?: number;
   reviewCount?: number;
   photoUrl?: string;
+  // 写真の出典（Google Places。写真を出すときは必ず一緒に表示する）
+  photoAttribution?: { name: string; uri?: string };
 };
 
 export type LatLng = { lat: number; lng: number };
@@ -420,6 +422,18 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
               {spot.photoUrl && (
                 <div style={{ marginTop: "6px" }}>
                   <img src={spot.photoUrl} alt={spot.name} style={{ width: "100%", borderRadius: "6px", maxHeight: "120px", objectFit: "cover" }} />
+                  {spot.photoAttribution && (
+                    <div style={{ marginTop: "2px", fontSize: "11px", lineHeight: 1.4, color: COLOR.inkSub }}>
+                      写真:{" "}
+                      {spot.photoAttribution.uri ? (
+                        <a href={spot.photoAttribution.uri} target="_blank" rel="noopener noreferrer" style={{ color: COLOR.inkSub, textDecoration: "underline" }}>
+                          {spot.photoAttribution.name}
+                        </a>
+                      ) : (
+                        spot.photoAttribution.name
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               {spot.rating != null && (
@@ -427,6 +441,11 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
                   {"★".repeat(Math.round(spot.rating))}{"☆".repeat(5 - Math.round(spot.rating))}
                   {" "}{spot.rating.toFixed(1)}
                   <span style={{ color: COLOR.inkSub }}>（{spot.reviewCount?.toLocaleString()}件）</span>
+                </div>
+              )}
+              {(spot.rating != null || spot.photoUrl) && (
+                <div style={{ marginTop: "4px", fontSize: "12px", color: COLOR.inkSub }}>
+                  評価・写真: <span translate="no" className="attr-google-maps">Google Maps</span>
                 </div>
               )}
             </Popup>

@@ -1,5 +1,6 @@
 import spotsData from "@/data/kagoshima_spots.json";
 import restaurantsData from "@/data/kagoshima_restaurants.json";
+import { buildPhoto, type PhotoAttribution } from "@/lib/placesPhoto";
 
 export type RouteSpot = {
   name: string;
@@ -9,6 +10,7 @@ export type RouteSpot = {
   rating?: number;
   reviewCount?: number;
   photoUrl?: string;
+  photoAttribution?: PhotoAttribution;
 };
 
 // 点と線分の距離（メートル）
@@ -59,7 +61,7 @@ const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
 const MAX_COORD_POINTS = 2000;
 const MAX_BBOX_SPAN_DEG = 2;
 
-type SpotInfo = { rating?: number; reviewCount?: number; photoUrl?: string; limited?: boolean };
+type SpotInfo = { rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: PhotoAttribution; limited?: boolean };
 
 // スポット名と座標でGoogle Places Nearby Searchを呼び、評価を返す
 async function fetchSpotInfo(
@@ -86,15 +88,13 @@ async function fetchSpotInfo(
     if (!top) return {};
 
     // 写真はキーが外に出ないよう、自サーバーの /api/photo 経由で配る
-    let photoUrl: string | undefined;
-    if (top.photos?.[0]?.photo_reference) {
-      photoUrl = `/api/photo?ref=${encodeURIComponent(top.photos[0].photo_reference)}&w=200`;
-    }
+    const { photoUrl, photoAttribution } = buildPhoto(top.photos?.[0], 200);
 
     return {
       rating: top.rating,
       reviewCount: top.user_ratings_total ?? 0,
       photoUrl,
+      photoAttribution,
     };
   } catch {
     return {};
@@ -278,9 +278,9 @@ export async function POST(req: Request) {
   let limited = false;
   const spotsWithRatings: RouteSpot[] = await Promise.all(
     spots.map(async (spot) => {
-      const { rating, reviewCount, photoUrl, limited: hitLimit } = await fetchSpotInfo(spot.name, spot.lat, spot.lng);
+      const { rating, reviewCount, photoUrl, photoAttribution, limited: hitLimit } = await fetchSpotInfo(spot.name, spot.lat, spot.lng);
       if (hitLimit) limited = true;
-      return { ...spot, rating, reviewCount, photoUrl };
+      return { ...spot, rating, reviewCount, photoUrl, photoAttribution };
     })
   );
 

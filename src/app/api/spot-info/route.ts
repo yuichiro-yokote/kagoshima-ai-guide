@@ -1,3 +1,5 @@
+import { buildPhoto } from "@/lib/placesPhoto";
+
 const MAX_SPOTS = 8;
 const MAX_NAME_LENGTH = 100;
 // 旧Places APIは上限超過でもHTTP 200で返し、statusに理由を入れる
@@ -62,16 +64,14 @@ export async function POST(req: Request) {
         if (!top) return spot;
 
         // 写真はキーが外に出ないよう、自サーバーの /api/photo 経由で配る
-        let photoUrl: string | undefined;
-        if (top.photos?.[0]?.photo_reference) {
-          photoUrl = `/api/photo?ref=${encodeURIComponent(top.photos[0].photo_reference)}&w=300`;
-        }
+        const { photoUrl, photoAttribution } = buildPhoto(top.photos?.[0], 300);
 
         return {
           ...spot,
           rating: top.rating,
           reviewCount: top.user_ratings_total ?? 0,
           photoUrl,
+          photoAttribution,
         };
       } catch {
         return spot;
