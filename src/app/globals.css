@@ -170,3 +170,8 @@ body {
 .leaflet-control-attribution a {
   color: var(--color-primary);
 }
+
+/* 地図タイルだけを控えめにする（ピン・経路・ポップアップ・降灰の色は変えない）。海と陸の差は残す */
+.tile-quiet {
+  filter: grayscale(0.9) contrast(0.65) brightness(1.12);
+}

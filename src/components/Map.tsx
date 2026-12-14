@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, type CSSProperties } from "react";
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap, useMapEvents } from "react-leaflet";
+import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, Pane, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -334,6 +334,11 @@ function getMaxSpots(zoom: number): number {
   return 5;
 }
 
+// ズームに応じて表示するスポット（評価の高い順に上限まで）
+function getVisibleSpots(spots: Spot[], zoom: number): Spot[] {
+  return [...spots].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, getMaxSpots(zoom));
+}
+
 function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; focusedSpotName?: string | null; focusKey?: number }) {
   const map = useMap();
   const [zoom, setZoom] = useState(map.getZoom());
@@ -376,9 +381,7 @@ function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; f
     };
   }, [focusedSpotName, focusKey, spots, map]);
 
-  const maxSpots = getMaxSpots(zoom);
-  const prioritized = [...spots].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-  const visible = prioritized.slice(0, maxSpots);
+  const visible = getVisibleSpots(spots, zoom);
 
   return (
     <>
@@ -472,9 +475,124 @@ function AttributionPrefix() {
   return null;
 }
 
-function getRouteMidpoint(coords: [number, number][]): [number, number] {
-  const mid = coords[Math.floor(coords.length / 2)];
-  return [mid[1], mid[0]];
+// 経路上の時間ラベルの大きさ（makeRouteLabelIcon の iconSize と同じ）と、ピンの大きさ
+const LABEL_W = 80;
+const LABEL_H = 32;
+const PIN_SIZE = 28;
+
+type Obstacle = { x: number; y: number; w: number; h: number };
+// ラベルとピンの間に最低限あけたい余白（画面上のpx）
+const LABEL_GAP = 8;
+// 出発地・目的地・経由地のピンは先端が座標なので、見た目の中心は上にずれる
+const TEARDROP_DY = -PIN_SIZE / 2;
+
+// 経路に沿って候補点を取り、ピンや他のラベルから最も離れた点を選ぶ（距離が十分なら経路の中央に近い点を優先）。
+// 距離は現在のズームでの画面上の位置で測る
+function pickLabelPoint(
+  coords: [number, number][],
+  zoom: number,
+  obstacles: Obstacle[]
+): { latlng: [number, number]; obstacle: Obstacle } {
+  const pts = coords.map(([lng, lat]) => L.CRS.EPSG3857.latLngToPoint(L.latLng(lat, lng), zoom));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  const total = cum[cum.length - 1];
+
+  const at = (f: number) => {
+    if (pts.length === 1 || total === 0) return { p: pts[0], ll: coords[0] };
+    const target = total * f;
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < target) i++;
+    const seg = cum[i] - cum[i - 1] || 1;
+    const t = (target - cum[i - 1]) / seg;
+    return {
+      p: L.point(pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t),
+      ll: [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t] as [number, number],
+    };
+  };
+
+  let best: { score: number; p: L.Point; ll: [number, number] } | null = null;
+  const STEPS = 80;
+  for (let k = 0; k <= STEPS; k++) {
+    const f = 0.12 + (0.76 * k) / STEPS;
+    const { p, ll } = at(f);
+    // 1以上なら重ならない（長方形どうしの隙間を正規化した値の最小）
+    let clearance = Infinity;
+    for (const o of obstacles) {
+      const nx = Math.abs(p.x - o.x) / ((LABEL_W + o.w + LABEL_GAP) / 2);
+      const ny = Math.abs(p.y - o.y) / ((LABEL_H + o.h + LABEL_GAP) / 2);
+      clearance = Math.min(clearance, Math.max(nx, ny));
+    }
+    const score = Math.min(clearance, 1.6) - 0.1 * Math.abs(f - 0.5);
+    if (!best || score > best.score) best = { score, p, ll };
+  }
+  const chosen = best ?? { score: 0, ...at(0.5) };
+  return {
+    latlng: [chosen.ll[1], chosen.ll[0]],
+    obstacle: { x: chosen.p.x, y: chosen.p.y, w: LABEL_W, h: LABEL_H },
+  };
+}
+
+// 時間ラベル。ピンより前面の専用ペインに置き、置く位置もピンを避けて決める
+function RouteLabels({
+  route,
+  selectedLabel,
+  altRoutes,
+  onSelectRoute,
+  spots,
+  fixedPoints,
+}: {
+  route?: [number, number][] | null;
+  selectedLabel?: string;
+  altRoutes?: RouteLabel[] | null;
+  onSelectRoute?: (index: number) => void;
+  // ズームで出し分けられるスポットのピン
+  spots: Spot[];
+  // 出発地・目的地・経由地などの常に出ているピン（しずく型は teardrop）
+  fixedPoints: (LatLng & { teardrop?: boolean })[];
+}) {
+  const map = useMap();
+  const [zoom, setZoom] = useState(map.getZoom());
+  useEffect(() => {
+    const onZoom = () => setZoom(map.getZoom());
+    map.on("zoomend", onZoom);
+    return () => { map.off("zoomend", onZoom); };
+  }, [map]);
+
+  const placed = useMemo(() => {
+    const obstacles: Obstacle[] = [...fixedPoints, ...getVisibleSpots(spots, zoom)].map((m) => {
+      const p = L.CRS.EPSG3857.latLngToPoint(L.latLng(m.lat, m.lng), zoom);
+      const teardrop = "teardrop" in m && m.teardrop;
+      return { x: p.x, y: p.y + (teardrop ? TEARDROP_DY : 0), w: PIN_SIZE, h: PIN_SIZE };
+    });
+    const out: { key: string; position: [number, number]; label: string; selected: boolean; index: number }[] = [];
+    if (route && route.length > 0 && selectedLabel) {
+      const r = pickLabelPoint(route, zoom, obstacles);
+      obstacles.push(r.obstacle);
+      out.push({ key: "main", position: r.latlng, label: selectedLabel, selected: true, index: -1 });
+    }
+    (altRoutes ?? []).forEach((alt, i) => {
+      if (alt.coordinates.length === 0) return;
+      const r = pickLabelPoint(alt.coordinates, zoom, obstacles);
+      obstacles.push(r.obstacle);
+      out.push({ key: `alt-${i}`, position: r.latlng, label: alt.label, selected: false, index: i });
+    });
+    return out;
+  }, [route, selectedLabel, altRoutes, spots, fixedPoints, zoom]);
+
+  return (
+    <Pane name="route-labels" style={{ zIndex: 640 }}>
+      {placed.map((l) => (
+        <Marker
+          key={l.key}
+          position={l.position}
+          icon={makeRouteLabelIcon(l.label, l.selected)}
+          interactive={!l.selected}
+          eventHandlers={l.selected ? undefined : { click: () => onSelectRoute?.(l.index) }}
+        />
+      ))}
+    </Pane>
+  );
 }
 
 const NO_SPOTS: Spot[] = [];
@@ -515,6 +633,16 @@ export default function Map({
   canAddWaypoint?: boolean;
 }) {
   const featured = featuredSpots ?? NO_SPOTS;
+  const fixedPoints = useMemo<(LatLng & { teardrop?: boolean })[]>(
+    () => [
+      ...(start ? [{ ...start, teardrop: true }] : []),
+      ...(goal ? [{ ...goal, teardrop: true }] : []),
+      ...(waypointMarkers ?? []).map((w) => ({ lat: w.lat, lng: w.lng, teardrop: true })),
+      ...(ashFall ? [{ lat: SAKURAJIMA[0], lng: SAKURAJIMA[1] }] : []),
+      ...featured,
+    ],
+    [start, goal, waypointMarkers, ashFall, featured]
+  );
   return (
     <MapContainer
       center={[31.5889, 130.5478]}
@@ -522,6 +650,7 @@ export default function Map({
       className="h-full w-full"
     >
       <TileLayer
+        className="tile-quiet"
         attribution='<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">地理院タイル</a>'
         url="https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"
         minZoom={5}
@@ -543,21 +672,6 @@ export default function Map({
           pathOptions={{ color: COLOR.primary, weight: 6, opacity: 0.9 }}
         />
       )}
-      {route && selectedRouteLabel && (
-        <Marker
-          position={getRouteMidpoint(route)}
-          icon={makeRouteLabelIcon(selectedRouteLabel, true)}
-          interactive={false}
-        />
-      )}
-      {altRoutes && altRoutes.map((alt, i) => (
-        <Marker
-          key={`alt-label-${i}`}
-          position={getRouteMidpoint(alt.coordinates)}
-          icon={makeRouteLabelIcon(alt.label, false)}
-          eventHandlers={{ click: () => onSelectRoute?.(i) }}
-        />
-      ))}
       {start && (
         <Marker position={[start.lat, start.lng]} icon={startIcon}>
           <Popup>出発地点</Popup>
@@ -619,6 +733,14 @@ export default function Map({
         </Marker>
       ))}
       <ZoomAwareSpots spots={spots} focusedSpotName={focusedSpot?.name} focusKey={focusKey} />
+      <RouteLabels
+        route={route}
+        selectedLabel={selectedRouteLabel}
+        altRoutes={altRoutes}
+        onSelectRoute={onSelectRoute}
+        spots={spots}
+        fixedPoints={fixedPoints}
+      />
       {onPickPoint && <MapPicker onPick={onPickPoint} canAddWaypoint={canAddWaypoint} />}
       <InvalidateSize />
       <FitBounds spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />

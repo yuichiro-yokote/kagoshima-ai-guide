@@ -12,7 +12,7 @@ const notoSansJP = Noto_Sans_JP({
 
 export const metadata: Metadata = {
   title: "かごしまAIガイド",
-  description: "鹿児島の観光をAIがご案内します",
+  description: "鹿児島市内の観光・食事・移動を、地図とあわせて相談できるガイド",
 };
 
 export default function RootLayout({

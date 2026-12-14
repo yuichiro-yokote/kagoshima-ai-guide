@@ -9,9 +9,9 @@ import LocationInput from "@/components/LocationInput";
 import Markdown from "react-markdown";
 import featuredSpotsData from "@/data/featured_spots.json";
 import {
-  ChatIcon, SearchIcon, MapIcon, MapPinIcon, RouteIcon, CloudRainIcon, UsersIcon, UtensilsIcon, LandmarkIcon, ArrowRightIcon,
+  ChatIcon, SearchIcon, MapIcon, MapPinIcon, RouteIcon, ChevronRightIcon, ArrowRightIcon,
 } from "@/components/Icons";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, CHIP, FOCUS_RING } from "@/components/ui";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, INPUT, CHIP, FOCUS_RING, HEADER_IMAGE } from "@/components/ui";
 
 const Map = dynamicImport(() => import("@/components/Map"), { ssr: false });
 
@@ -46,10 +46,10 @@ const EXAMPLE_ROUTES = [
 ];
 
 const SITUATION_CHIPS = [
-  { text: "雨の日でも楽しめる場所は？", Icon: CloudRainIcon },
-  { text: "家族連れで半日楽しむなら？", Icon: UsersIcon },
-  { text: "天文館周辺でおすすめのランチは？", Icon: UtensilsIcon },
-  { text: "半日で回れる歴史スポットを教えて", Icon: LandmarkIcon },
+  "雨の日でも楽しめる場所は？",
+  "家族連れで半日楽しむなら？",
+  "天文館周辺でおすすめのランチは？",
+  "半日で回れる歴史スポットを教えて",
 ];
 
 const CATEGORIES = ["観光", "展望", "飲食", "買い物", "トイレ", "駐車場", "その他"] as const;
@@ -487,12 +487,14 @@ export default function Home() {
 
   return (
     <div className="flex flex-col h-dvh bg-ground overflow-hidden">
-      <header className="flex-shrink-0 bg-surface border-b border-line">
-        <div className={`flex items-center gap-2.5 ${isPhone ? "h-12 px-4" : "h-14 px-6"}`}>
-          <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 text-primary" aria-hidden="true">
+      <header className="relative flex-shrink-0 bg-ink bg-cover" style={{ backgroundImage: `url(${HEADER_IMAGE})`, backgroundPosition: "center 45%" }}>
+        {/* 文字を読みやすくするための単色のベール（グラデーション・ぼかしは使わない） */}
+        <div className="absolute inset-0 bg-ink/45" aria-hidden="true" />
+        <div className={`relative flex items-center gap-2.5 ${isPhone ? "h-[52px] px-4" : "h-16 px-6"}`}>
+          <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 text-white" aria-hidden="true">
             <path d="M1 17 L7.5 4 H12.5 L19 17 Z" fill="currentColor" />
           </svg>
-          <h1 className="text-lg font-bold leading-none text-ink">かごしまAIガイド</h1>
+          <h1 className="text-lg font-bold leading-none text-white">かごしまAIガイド</h1>
         </div>
       </header>
 
@@ -552,33 +554,32 @@ export default function Home() {
             <>
               <div className="flex-1 overflow-y-auto p-4 space-y-5">
                 {messages.length === 0 && (
-                  <div className="text-center mt-4 md:mt-10 px-3 pb-2">
-                    <p className="text-lg md:text-xl font-bold text-ink mb-1.5">鹿児島の観光をAIがご案内します</p>
-                    <p className="text-sm text-ink-sub mb-4">行きたい場所や状況を伝えると、おすすめを地図つきで紹介します</p>
-                    <p className="inline-flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-xs text-ink-sub bg-ground border border-line rounded-ctl px-3 py-1.5 mb-5">
-                      <ChatIcon size={16} className="text-ink-sub" />
-                      <span>チャットで相談</span>
-                      <span className="text-line-strong">／</span>
-                      <RouteIcon size={16} className="text-ink-sub" />
-                      <button type="button" onClick={() => selectTab("route")} className="text-primary font-medium underline underline-offset-2 hover:text-primary-hover">
-                        経路沿いのスポットを探す
-                      </button>
-                    </p>
-                    <p className="text-xs font-medium text-ink-sub mb-2 text-left">こんなときに聞いてみる</p>
-                    <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2">
-                      {SITUATION_CHIPS.map(({ text, Icon }) => (
-                        <button
-                          key={text}
-                          type="button"
-                          onClick={() => { sendMessage({ text }); }}
-                          disabled={isLoading}
-                          className={`flex items-center gap-2.5 text-left text-sm text-ink bg-surface border border-line rounded-panel px-3.5 py-3 hover:bg-ground disabled:opacity-60 disabled:cursor-not-allowed transition-colors ${FOCUS_RING}`}
-                        >
-                          <Icon size={20} className="shrink-0 text-primary" />
-                          <span className="leading-snug">{text}</span>
-                        </button>
+                  <div className="mt-2 md:mt-6 pb-2">
+                    <p className="text-base text-ink">鹿児島市内の観光・食事・移動について相談できます。</p>
+                    <p className="mt-1 text-sm text-ink-sub">行きたい場所や状況を入力するか、下の質問を選んでください。</p>
+                    <ul className="mt-5 border-t border-line">
+                      {SITUATION_CHIPS.map((text) => (
+                        <li key={text} className="border-b border-line">
+                          <button
+                            type="button"
+                            onClick={() => { sendMessage({ text }); }}
+                            disabled={isLoading}
+                            className={`flex w-full min-h-[44px] items-center justify-between gap-3 py-2.5 text-left text-sm text-ink hover:bg-ground disabled:opacity-60 disabled:cursor-not-allowed transition-colors ${FOCUS_RING}`}
+                          >
+                            <span className="leading-snug">{text}</span>
+                            <ChevronRightIcon size={16} className="shrink-0 text-ink-sub" />
+                          </button>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
+                    <p className="mt-5 text-sm text-ink">
+                      経路沿いのスポットを探すときは
+                      <button type="button" onClick={() => selectTab("route")} className={`mx-0.5 font-medium text-primary underline underline-offset-2 hover:text-primary-hover ${FOCUS_RING}`}>
+                        経路検索
+                      </button>
+                      へ
+                    </p>
+                    <p className="mt-6 text-xs text-ink-sub">回答は生成AIによるものです。営業時間や料金は公式サイトでご確認ください。</p>
                   </div>
                 )}
                 {messages.map((msg) => {
