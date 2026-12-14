@@ -26,7 +26,7 @@
 ## 仕組み
 
 ```
-ブラウザ（Next.js の画面、Leaflet の地図）
+ブラウザ（Next.js の画面、Google Maps の地図）
   |
   +-- /api/chat ................ Claude API にスポット情報と質問を渡して回答を得る
   +-- /api/geocode ............. 地名を緯度経度に変換する（Photon、だめなら Nominatim）
@@ -42,7 +42,7 @@
 |---|---|
 | 画面 | Next.js、TypeScript、Tailwind CSS |
 | AI | Claude API（Haiku 4.5）、Vercel AI SDK |
-| 地図 | Leaflet、OpenStreetMap |
+| 地図 | Google Maps（Maps JavaScript API、@vis.gl/react-google-maps） |
 | 道のり | OSRM |
 | 地名の検索 | Photon、Nominatim |
 | 周りの場所 | 手元の観光・飲食データ（鹿児島市オープンデータなど）、評価と写真は Google Places API |
@@ -59,7 +59,7 @@
 
 ## 動かし方
 
-Node.js 20以上が必要です。Claude API と Google Places API のキーを自分で用意してください。
+Node.js 20以上が必要です。Claude API と Google Maps Platform のキーを自分で用意してください。
 
 ```bash
 git clone https://github.com/yuichiro-yokote/kagoshima-ai-guide.git
@@ -71,8 +71,12 @@ npm install
 
 ```
 ANTHROPIC_API_KEY=Claude API のキー
-GOOGLE_PLACES_API_KEY=Google Places API のキー
+GOOGLE_PLACES_API_KEY=Google Places API のキー（サーバー側だけで使う）
+NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=Maps JavaScript API のキー（ブラウザ用）
+NEXT_PUBLIC_GOOGLE_MAP_ID=地図ID（Map Management で作る）
 ```
+
+ブラウザ用のキーは、サーバー用の Places キーとは別に作り、HTTPリファラーの制限と「Maps JavaScript API だけ」の制限をかけてください。キーが無いと地図の場所には「地図を表示できません」と出ますが、チャットや経路検索は動きます。`NEXT_PUBLIC_` の値はビルド時に埋め込まれるので、Dockerで本番用にビルドするときはビルドの時点で渡してください。
 
 ```bash
 npm run dev

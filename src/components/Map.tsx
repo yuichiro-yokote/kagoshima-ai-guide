@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties } from "react";
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, Pane, useMap, useMapEvents } from "react-leaflet";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
+import { APIProvider, Map as GoogleMap, AdvancedMarker, InfoWindow, Polyline, Polygon, useMap } from "@vis.gl/react-google-maps";
 
-// globals.css の @theme と同じ値（Leafletのスタイル指定はCSS変数が使えない箇所があるため定数で持つ）
+// globals.css の @theme と同じ値（ピンやポップアップのインラインスタイルはCSS変数が使えない箇所があるため定数で持つ）
 const COLOR = {
   ink: "#2b2926",
   inkSub: "#6b655e",
@@ -16,6 +14,12 @@ const COLOR = {
   accent: "#b3263e",
 };
 const FLOAT_SHADOW = "0 1px 2px rgba(43,41,38,0.16)";
+const MIN_ZOOM = 5;
+
+// ブラウザ用のキー（HTTPリファラーで制限し、Maps JavaScript APIだけに絞る）。サーバー側のPlacesキーとは別
+const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
+// 高度なマーカー（AdvancedMarker）にはマップIDが必要。未設定のときは試験用のDEMO_MAP_IDで動かす
+const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAP_ID || "DEMO_MAP_ID";
 
 // 地図ピンの中の線画（白・線の太さ2・16px）
 const PIN_GLYPH: Record<string, string> = {
@@ -27,8 +31,22 @@ const PIN_GLYPH: Record<string, string> = {
     '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
 };
 
-function glyphSvg(name: string) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PIN_GLYPH[name]}</svg>`;
+function Glyph({ name }: { name: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="#fff"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: PIN_GLYPH[name] }}
+    />
+  );
 }
 
 // 種類は絵柄で区別し、色は主色1つ（選択中のスポットだけ差し色）
@@ -43,32 +61,7 @@ const CATEGORY_GLYPH: Record<string, string | null> = {
   その他: null,
 };
 
-function circleIcon(bg: string, inner: string, size = 28) {
-  return L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        background:${bg};
-        width:${size}px;height:${size}px;
-        border-radius:50%;
-        display:flex;align-items:center;justify-content:center;
-        color:#fff;font-weight:700;font-size:13px;line-height:1;
-        box-shadow:${FLOAT_SHADOW};
-        border:2px solid #fff;
-      ">${inner}</div>`,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    popupAnchor: [0, -(size / 2 + 4)],
-  });
-}
-
-function makeCategoryIcon(category: string, selected = false) {
-  const glyph = CATEGORY_GLYPH[category] ?? null;
-  const inner = glyph
-    ? glyphSvg(glyph)
-    : '<span style="display:block;width:8px;height:8px;border-radius:50%;background:#fff"></span>';
-  return circleIcon(selected ? COLOR.accent : COLOR.primary, inner);
-}
+const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_GLYPH));
 
 const CHIP_STYLE: CSSProperties = {
   fontSize: "12px",
@@ -78,56 +71,100 @@ const CHIP_STYLE: CSSProperties = {
   padding: "1px 6px",
 };
 
-const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_GLYPH));
+function CircleBody({ bg, size = 28, children }: { bg: string; size?: number; children: ReactNode }) {
+  return (
+    <div
+      style={{
+        background: bg,
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "#fff",
+        fontWeight: 700,
+        fontSize: 13,
+        lineHeight: 1,
+        boxShadow: FLOAT_SHADOW,
+        border: "2px solid #fff",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
 
 // 出発地(A)・経由地・目的地(B)のピン。文字を中に入れる
-function makeLabelIcon(label: string, color: string) {
-  return L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        background:${color};
-        color:#fff;
-        font-weight:700;
-        font-size:13px;
-        width:28px;height:28px;
-        border-radius:50% 50% 50% 0;
-        transform:rotate(-45deg);
-        display:flex;align-items:center;justify-content:center;
-        box-shadow:${FLOAT_SHADOW};
-        border:2px solid #fff;
-      ">
-        <span style="transform:rotate(45deg)">${label}</span>
-      </div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 28],
-    popupAnchor: [0, -30],
-  });
+function TeardropBody({ label, color }: { label: string; color: string }) {
+  return (
+    <div
+      style={{
+        background: color,
+        color: "#fff",
+        fontWeight: 700,
+        fontSize: 13,
+        width: 28,
+        height: 28,
+        borderRadius: "50% 50% 50% 0",
+        transform: "rotate(-45deg)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        boxShadow: FLOAT_SHADOW,
+        border: "2px solid #fff",
+      }}
+    >
+      <span style={{ transform: "rotate(45deg)" }}>{label}</span>
+    </div>
+  );
+}
+
+function CategoryBody({ category, selected }: { category: string; selected: boolean }) {
+  const glyph = CATEGORY_GLYPH[category] ?? null;
+  return (
+    <CircleBody bg={selected ? COLOR.accent : COLOR.primary}>
+      {glyph ? (
+        <Glyph name={glyph} />
+      ) : (
+        <span style={{ display: "block", width: 8, height: 8, borderRadius: "50%", background: "#fff" }} />
+      )}
+    </CircleBody>
+  );
 }
 
 // 初期表示の定番スポット用。経路・AI結果のピンより控えめな白地のリング
-const featuredIcon = L.divIcon({
-  className: "",
-  html: `
-    <div style="
-      width:20px;height:20px;border-radius:50%;
-      background:#fff;border:2px solid ${COLOR.primary};
-      box-shadow:${FLOAT_SHADOW};
-      display:flex;align-items:center;justify-content:center;
-    "><div style="width:8px;height:8px;border-radius:50%;background:${COLOR.primary}"></div></div>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
-  popupAnchor: [0, -12],
-});
-
-const startIcon = makeLabelIcon("A", COLOR.primary);
-const goalIcon = makeLabelIcon("B", COLOR.accent);
-// 桜島（降灰シミュレーションの発生源）。経路やスポットと混ざらないよう無彩色の円に1文字
-const sakurajimaIcon = circleIcon(COLOR.ink, "桜");
-
-function makeWaypointIcon(num: number) {
-  return makeLabelIcon(String(num), COLOR.primary);
+function FeaturedBody() {
+  return (
+    <div
+      style={{
+        width: 20,
+        height: 20,
+        borderRadius: "50%",
+        background: "#fff",
+        border: `2px solid ${COLOR.primary}`,
+        boxShadow: FLOAT_SHADOW,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <div style={{ width: 8, height: 8, borderRadius: "50%", background: COLOR.primary }} />
+    </div>
+  );
 }
+
+// マーカーの基準点。円は中心、しずく型は先端（下端中央）が座標
+const ANCHOR_CENTER = { anchorLeft: "-50%", anchorTop: "-50%" } as const;
+
+// 吹き出しをピンの上に出すための縦のずれ（ピンの大きさに合わせる）
+// （InfoWindow は pixelOffset の配列が毎回新しくなると開き直すので、値は定数として使い回す）
+const POPUP_OFFSET: Record<"none" | "circle" | "teardrop" | "featured", [number, number]> = {
+  none: [0, 0],
+  circle: [0, -18],
+  teardrop: [0, -36],
+  featured: [0, -12],
+};
 
 const SAKURAJIMA: [number, number] = [31.5806, 130.6572];
 const SPREAD_DEG = 35;
@@ -179,34 +216,98 @@ export type Spot = {
 export type LatLng = { lat: number; lng: number };
 export type PickRole = "start" | "goal" | "waypoint";
 
-// OSRM は [lng, lat] 順で返すので [lat, lng] に変換
-function toLatLng(coords: [number, number][]): [number, number][] {
-  return coords.map(([lng, lat]) => [lat, lng]);
+// OSRM は [lng, lat] 順で返すので {lat, lng} に変換（同じ配列には同じ結果を返し、再描画で経路を描き直さない）
+const pathCache = new WeakMap<[number, number][], LatLng[]>();
+function toPath(coords: [number, number][]): LatLng[] {
+  let path = pathCache.get(coords);
+  if (!path) {
+    path = coords.map(([lng, lat]) => ({ lat, lng }));
+    pathCache.set(coords, path);
+  }
+  return path;
 }
 
-function InvalidateSize() {
-  const map = useMap();
-  useEffect(() => {
-    const timer = setTimeout(() => map.invalidateSize(), 100);
-    return () => clearTimeout(timer);
-  });
-  return null;
+// ウェブメルカトル（Googleの地図・Leafletと同じ256pxタイル）。ズームzでの世界座標(px)
+const TILE_SIZE = 256;
+function worldPoint(lat: number, lng: number, zoom: number) {
+  const scale = TILE_SIZE * 2 ** zoom;
+  const sin = Math.sin((lat * Math.PI) / 180);
+  return {
+    x: ((lng + 180) / 360) * scale,
+    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale,
+  };
+}
+function unprojectWorld(x: number, y: number, zoom: number): LatLng {
+  const scale = TILE_SIZE * 2 ** zoom;
+  const lng = (x / scale) * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / scale))) * 180) / Math.PI;
+  return { lat, lng };
 }
 
+function mapSize(map: google.maps.Map) {
+  const div = map.getDiv();
+  return { w: div.clientWidth, h: div.clientHeight };
+}
+
+// 点がすべて入る（四方にpaddingを残す）ズームの整数値と中心に合わせる。maxZoomで寄りすぎを防ぐ
+function fitView(map: google.maps.Map, points: LatLng[], padding: number, maxZoom = 18) {
+  const { w, h } = mapSize(map);
+  const px = points.map((p) => worldPoint(p.lat, p.lng, 0));
+  const xs = px.map((p) => p.x);
+  const ys = px.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const availW = Math.max(w - padding * 2, 1);
+  const availH = Math.max(h - padding * 2, 1);
+  const zx = maxX > minX ? Math.log2(availW / (maxX - minX)) : Infinity;
+  const zy = maxY > minY ? Math.log2(availH / (maxY - minY)) : Infinity;
+  const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, Math.floor(Math.min(zx, zy))));
+  const center = unprojectWorld((minX + maxX) / 2, (minY + maxY) / 2, 0);
+  map.moveCamera({ center, zoom });
+}
+
+// 点が画面の端や上のカードに隠れないよう、必要なぶんだけ地図を動かす（Leafletのautopanのpaddingに相当）
+function panPointIntoView(
+  map: google.maps.Map,
+  point: LatLng,
+  margin: { top: number; bottom: number; left: number; right: number }
+) {
+  const center = map.getCenter();
+  const zoom = map.getZoom();
+  if (!center || zoom == null) return;
+  const { w, h } = mapSize(map);
+  const c = worldPoint(center.lat(), center.lng(), zoom);
+  const p = worldPoint(point.lat, point.lng, zoom);
+  const x = p.x - c.x + w / 2;
+  const y = p.y - c.y + h / 2;
+  let dx = 0;
+  let dy = 0;
+  if (y < margin.top) dy = y - margin.top;
+  else if (y > h - margin.bottom) dy = y - (h - margin.bottom);
+  if (x < margin.left) dx = x - margin.left;
+  else if (x > w - margin.right) dx = x - (w - margin.right);
+  if (dx !== 0 || dy !== 0) map.panBy(dx, dy);
+}
+
+
+// 経路が変わったときなどに、地図の表示範囲を合わせる
 function FitBounds({
+  map,
   spots,
   featured,
   route,
   start,
   goal,
 }: {
+  map: google.maps.Map;
   spots: Spot[];
   featured: Spot[];
   route: [number, number][] | null;
   start: LatLng | null;
   goal: LatLng | null;
 }) {
-  const map = useMap();
   const routeRef = useRef(route);
   const startRef = useRef(start);
   const goalRef = useRef(goal);
@@ -217,10 +318,11 @@ function FitBounds({
     goalRef.current = goal;
   });
 
-  // 地図が非表示（幅0）の間は fitBounds が正しく計算できないので、表示された時点で実行する
+  // 地図が非表示（幅0）の間は範囲を正しく計算できないので、表示された時点で実行する
   const fit = useCallback(
     (action: () => void) => {
-      if (map.getSize().x === 0 || map.getSize().y === 0) {
+      const { w, h } = mapSize(map);
+      if (w === 0 || h === 0) {
         pendingRef.current = action;
         return;
       }
@@ -231,28 +333,30 @@ function FitBounds({
   );
 
   useEffect(() => {
-    const onResize = () => {
-      if (!pendingRef.current) return;
+    const div = map.getDiv();
+    const observer = new ResizeObserver(() => {
       const action = pendingRef.current;
-      if (map.getSize().x === 0 || map.getSize().y === 0) return;
+      if (!action) return;
+      const { w, h } = mapSize(map);
+      if (w === 0 || h === 0) return;
       pendingRef.current = null;
       action();
-    };
-    map.on("resize", onResize);
-    return () => { map.off("resize", onResize); };
+    });
+    observer.observe(div);
+    return () => observer.disconnect();
   }, [map]);
 
   // 経路が変わったときだけ経路全体に合わせる（地点を選び直しても地図を勝手に動かさない）
   useEffect(() => {
     if (!route || route.length === 0) return;
-    fit(() => map.fitBounds(L.latLngBounds(toLatLng(route)), { padding: [50, 50] }));
+    fit(() => fitView(map, toPath(route), 50));
   }, [route, map, fit]);
 
   // 出発地・目的地が揃ったら両方が入る範囲に
   useEffect(() => {
     if (routeRef.current && routeRef.current.length > 0) return;
     if (!start || !goal) return;
-    fit(() => map.fitBounds(L.latLngBounds([[start.lat, start.lng], [goal.lat, goal.lng]]), { padding: [80, 80] }));
+    fit(() => fitView(map, [start, goal], 80));
   }, [start, goal, map, fit]);
 
   // それ以外はスポット（無ければ初期表示の定番スポット）に合わせる
@@ -261,72 +365,10 @@ function FitBounds({
     if (startRef.current && goalRef.current) return;
     const points = spots.length > 0 ? spots : featured;
     if (points.length === 0) return;
-    fit(() => map.fitBounds(L.latLngBounds(points.map((s) => [s.lat, s.lng])), { padding: [50, 50], maxZoom: 15 }));
+    fit(() => fitView(map, points, 50, 15));
   }, [spots, featured, map, fit]);
 
   return null;
-}
-
-// 地図の空白部分をクリック/タップしたら、出発地・目的地・経由地に設定するポップアップを出す
-function MapPicker({
-  onPick,
-  canAddWaypoint,
-}: {
-  onPick: (role: PickRole, point: LatLng) => void;
-  canAddWaypoint: boolean;
-}) {
-  const [picked, setPicked] = useState<LatLng | null>(null);
-  const map = useMap();
-  // ポップアップのボタンを押した直後に、同じ操作が地図クリックとして二重に届くことがあるため抑止する
-  const ignoreClicksUntilRef = useRef(0);
-  useMapEvents({
-    click: (e) => {
-      if (Date.now() < ignoreClicksUntilRef.current) return;
-      const target = e.originalEvent?.target as Element | null | undefined;
-      if (target?.closest?.(".leaflet-popup")) return;
-      setPicked({ lat: e.latlng.lat, lng: e.latlng.lng });
-    },
-  });
-
-  if (!picked) return null;
-  const choose = (role: PickRole) => {
-    ignoreClicksUntilRef.current = Date.now() + 500;
-    onPick(role, picked);
-    setPicked(null);
-    map.closePopup();
-  };
-  const btn: CSSProperties = {
-    display: "block",
-    width: "100%",
-    textAlign: "left",
-    fontSize: "13px",
-    fontWeight: 500,
-    padding: "7px 10px",
-    marginTop: "4px",
-    borderRadius: "6px",
-    border: `1px solid ${COLOR.lineStrong}`,
-    background: COLOR.surface,
-    color: COLOR.ink,
-    cursor: "pointer",
-  };
-  return (
-    <Popup
-      key={`${picked.lat},${picked.lng}`}
-      position={[picked.lat, picked.lng]}
-      // 右上の降灰カードや左上のズーム操作に隠れないよう、上側に余白を取って自動で動かす
-      autoPanPaddingTopLeft={[10, 100]}
-      autoPanPaddingBottomRight={[10, 40]}
-    >
-      <div style={{ minWidth: "150px" }}>
-        <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を設定</div>
-        <button type="button" style={btn} onClick={() => choose("start")}>出発地にする</button>
-        <button type="button" style={btn} onClick={() => choose("goal")}>目的地にする</button>
-        {canAddWaypoint && (
-          <button type="button" style={btn} onClick={() => choose("waypoint")}>経由地に追加</button>
-        )}
-      </div>
-    </Popup>
-  );
 }
 
 function getMaxSpots(zoom: number): number {
@@ -341,159 +383,23 @@ function getVisibleSpots(spots: Spot[], zoom: number): Spot[] {
   return [...spots].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, getMaxSpots(zoom));
 }
 
-function ZoomAwareSpots({ spots, focusedSpotName, focusKey }: { spots: Spot[]; focusedSpotName?: string | null; focusKey?: number }) {
-  const map = useMap();
-  const [zoom, setZoom] = useState(map.getZoom());
+function spotCategory(spot: Spot): string | undefined {
+  return spot.category ?? (KNOWN_CATEGORIES.has(spot.description) ? spot.description : undefined);
+}
 
-  const onZoom = useCallback(() => setZoom(map.getZoom()), [map]);
+// 地図のズームを状態として持つ（操作が止まった時点の値。ピンの出し分けと時間ラベルの置き場所に使う）
+function useZoom(map: google.maps.Map): number {
+  const [zoom, setZoom] = useState(13);
   useEffect(() => {
-    map.on("zoomend", onZoom);
-    return () => { map.off("zoomend", onZoom); };
-  }, [map, onZoom]);
-
-  useEffect(() => {
-    if (!focusedSpotName) return;
-    const spot = spots.find((s) => s.name === focusedSpotName);
-    if (!spot) return;
-
-    const onMoveEnd = () => {
-      map.off("moveend", onMoveEnd);
-      setTimeout(() => {
-        map.eachLayer((layer) => {
-          if (layer instanceof L.Marker) {
-            const ll = layer.getLatLng();
-            if (Math.abs(ll.lat - spot.lat) < 0.0001 && Math.abs(ll.lng - spot.lng) < 0.0001) {
-              layer.openPopup();
-            }
-          }
-        });
-      }, 100);
-    };
-
-    // タブ切替で地図が hidden→visible になる場合があるため遅延してサイズ再計算
-    const timer = setTimeout(() => {
-      map.invalidateSize();
-      map.flyTo([spot.lat, spot.lng], Math.max(map.getZoom(), 15), { duration: 0.5 });
-      map.on("moveend", onMoveEnd);
-    }, 200);
-
-    return () => {
-      clearTimeout(timer);
-      map.off("moveend", onMoveEnd);
-    };
-  }, [focusedSpotName, focusKey, spots, map]);
-
-  const visible = getVisibleSpots(spots, zoom);
-
-  return (
-    <>
-      {visible.map((spot, i) => {
-        const category = spot.category ?? (KNOWN_CATEGORIES.has(spot.description) ? spot.description : undefined);
-        return (
-          <Marker
-            key={`${spot.name}-${i}`}
-            position={[spot.lat, spot.lng]}
-            icon={makeCategoryIcon(category ?? "その他", spot.name === focusedSpotName)}
-            zIndexOffset={spot.name === focusedSpotName ? 1000 : 0}
-          >
-            <Popup>
-              <strong>{spot.name}</strong>
-              {category && (
-                <span style={{ marginLeft: "6px", fontSize: "12px", color: COLOR.inkSub }}>
-                  {category}
-                </span>
-              )}
-              {spot.description && !KNOWN_CATEGORIES.has(spot.description) && <><br />{spot.description}</>}
-              {(spot.durationMinutes || spot.tags?.length) && (
-                <div style={{ marginTop: "6px", display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                  {spot.durationMinutes && (
-                    <span style={CHIP_STYLE}>
-                      目安{spot.durationMinutes}分
-                    </span>
-                  )}
-                  {spot.tags?.slice(0, 4).map((tag) => (
-                    <span key={tag} style={CHIP_STYLE}>
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {spot.photoUrl && (
-                <div style={{ marginTop: "6px" }}>
-                  <img src={spot.photoUrl} alt={spot.name} style={{ width: "100%", borderRadius: "6px", maxHeight: "120px", objectFit: "cover" }} />
-                  {spot.photoAttribution && (
-                    <div style={{ marginTop: "2px", fontSize: "11px", lineHeight: 1.4, color: COLOR.inkSub }}>
-                      写真:{" "}
-                      {spot.photoAttribution.uri ? (
-                        <a href={spot.photoAttribution.uri} target="_blank" rel="noopener noreferrer" style={{ color: COLOR.inkSub, textDecoration: "underline" }}>
-                          {spot.photoAttribution.name}
-                        </a>
-                      ) : (
-                        spot.photoAttribution.name
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              {spot.rating != null && (
-                <div style={{ marginTop: "4px", fontSize: "12px", color: COLOR.ink, fontVariantNumeric: "tabular-nums" }}>
-                  {"★".repeat(Math.round(spot.rating))}{"☆".repeat(5 - Math.round(spot.rating))}
-                  {" "}{spot.rating.toFixed(1)}
-                  <span style={{ color: COLOR.inkSub }}>（{spot.reviewCount?.toLocaleString()}件）</span>
-                </div>
-              )}
-              {(spot.rating != null || spot.photoUrl) && (
-                <div style={{ marginTop: "4px", fontSize: "12px", color: COLOR.inkSub }}>
-                  評価・写真: <span translate="no" className="attr-google-maps">Google Maps</span>
-                </div>
-              )}
-            </Popup>
-          </Marker>
-        );
-      })}
-    </>
-  );
+    const listener = map.addListener("idle", () => setZoom(map.getZoom() ?? 13));
+    return () => listener.remove();
+  }, [map]);
+  return zoom;
 }
 
 type RouteLabel = { coordinates: [number, number][]; label: string };
 
-function makeRouteLabelIcon(label: string, selected: boolean) {
-  return L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        background:${selected ? COLOR.primary : COLOR.surface};
-        color:${selected ? "#fff" : COLOR.ink};
-        font-size:14px;
-        font-weight:700;
-        font-variant-numeric:tabular-nums;
-        line-height:20px;
-        text-align:center;
-        box-sizing:border-box;
-        width:100%;
-        padding:5px 12px;
-        border-radius:6px;
-        box-shadow:${FLOAT_SHADOW};
-        border:1px solid ${selected ? COLOR.primary : COLOR.lineStrong};
-        white-space:nowrap;
-        cursor:pointer;
-        pointer-events:auto;
-      ">${label}</div>`,
-    iconSize: [80, 32],
-    iconAnchor: [40, 16],
-  });
-}
-
-// Leafletの既定の出典（国旗つき）を、リンクだけの表記にする
-function AttributionPrefix() {
-  const map = useMap();
-  useEffect(() => {
-    map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
-  }, [map]);
-  return null;
-}
-
-// 経路上の時間ラベルの大きさ（makeRouteLabelIcon の iconSize と同じ）と、ピンの大きさ
+// 経路上の時間ラベルの大きさと、ピンの大きさ
 const LABEL_W = 80;
 const LABEL_H = 32;
 const PIN_SIZE = 28;
@@ -510,10 +416,10 @@ function pickLabelPoint(
   coords: [number, number][],
   zoom: number,
   obstacles: Obstacle[]
-): { latlng: [number, number]; obstacle: Obstacle } {
-  const pts = coords.map(([lng, lat]) => L.CRS.EPSG3857.latLngToPoint(L.latLng(lat, lng), zoom));
+): { latlng: LatLng; obstacle: Obstacle } {
+  const pts = coords.map(([lng, lat]) => worldPoint(lat, lng, zoom));
   const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
   const total = cum[cum.length - 1];
 
   const at = (f: number) => {
@@ -524,12 +430,12 @@ function pickLabelPoint(
     const seg = cum[i] - cum[i - 1] || 1;
     const t = (target - cum[i - 1]) / seg;
     return {
-      p: L.point(pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t),
+      p: { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t },
       ll: [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t] as [number, number],
     };
   };
 
-  let best: { score: number; p: L.Point; ll: [number, number] } | null = null;
+  let best: { score: number; p: { x: number; y: number }; ll: [number, number] } | null = null;
   const STEPS = 80;
   for (let k = 0; k <= STEPS; k++) {
     const f = 0.12 + (0.76 * k) / STEPS;
@@ -546,13 +452,40 @@ function pickLabelPoint(
   }
   const chosen = best ?? { score: 0, ...at(0.5) };
   return {
-    latlng: [chosen.ll[1], chosen.ll[0]],
+    latlng: { lat: chosen.ll[1], lng: chosen.ll[0] },
     obstacle: { x: chosen.p.x, y: chosen.p.y, w: LABEL_W, h: LABEL_H },
   };
 }
 
-// 時間ラベル。ピンより前面の専用ペインに置き、置く位置もピンを避けて決める
+function RouteLabelBody({ label, selected }: { label: string; selected: boolean }) {
+  return (
+    <div
+      style={{
+        background: selected ? COLOR.primary : COLOR.surface,
+        color: selected ? "#fff" : COLOR.ink,
+        fontSize: 14,
+        fontWeight: 700,
+        fontVariantNumeric: "tabular-nums",
+        lineHeight: "20px",
+        textAlign: "center",
+        boxSizing: "border-box",
+        width: LABEL_W,
+        padding: "5px 12px",
+        borderRadius: 6,
+        boxShadow: FLOAT_SHADOW,
+        border: `1px solid ${selected ? COLOR.primary : COLOR.lineStrong}`,
+        whiteSpace: "nowrap",
+        cursor: selected ? "default" : "pointer",
+      }}
+    >
+      {label}
+    </div>
+  );
+}
+
+// 時間ラベル。ピンより前面（zIndex）に置き、置く位置もピンを避けて決める
 function RouteLabels({
+  zoom,
   route,
   selectedLabel,
   altRoutes,
@@ -560,6 +493,7 @@ function RouteLabels({
   spots,
   fixedPoints,
 }: {
+  zoom: number;
   route?: [number, number][] | null;
   selectedLabel?: string;
   altRoutes?: RouteLabel[] | null;
@@ -569,21 +503,13 @@ function RouteLabels({
   // 出発地・目的地・経由地などの常に出ているピン（しずく型は teardrop）
   fixedPoints: (LatLng & { teardrop?: boolean })[];
 }) {
-  const map = useMap();
-  const [zoom, setZoom] = useState(map.getZoom());
-  useEffect(() => {
-    const onZoom = () => setZoom(map.getZoom());
-    map.on("zoomend", onZoom);
-    return () => { map.off("zoomend", onZoom); };
-  }, [map]);
-
   const placed = useMemo(() => {
     const obstacles: Obstacle[] = [...fixedPoints, ...getVisibleSpots(spots, zoom)].map((m) => {
-      const p = L.CRS.EPSG3857.latLngToPoint(L.latLng(m.lat, m.lng), zoom);
+      const p = worldPoint(m.lat, m.lng, zoom);
       const teardrop = "teardrop" in m && m.teardrop;
       return { x: p.x, y: p.y + (teardrop ? TEARDROP_DY : 0), w: PIN_SIZE, h: PIN_SIZE };
     });
-    const out: { key: string; position: [number, number]; label: string; selected: boolean; index: number }[] = [];
+    const out: { key: string; position: LatLng; label: string; selected: boolean; index: number }[] = [];
     if (route && route.length > 0 && selectedLabel) {
       const r = pickLabelPoint(route, zoom, obstacles);
       obstacles.push(r.obstacle);
@@ -599,38 +525,127 @@ function RouteLabels({
   }, [route, selectedLabel, altRoutes, spots, fixedPoints, zoom]);
 
   return (
-    <Pane name="route-labels" style={{ zIndex: 640 }}>
+    <>
       {placed.map((l) => (
-        <Marker
+        <AdvancedMarker
           key={l.key}
           position={l.position}
-          icon={makeRouteLabelIcon(l.label, l.selected)}
-          interactive={!l.selected}
-          eventHandlers={l.selected ? undefined : { click: () => onSelectRoute?.(l.index) }}
-        />
+          zIndex={2000}
+          {...ANCHOR_CENTER}
+          clickable={!l.selected}
+          onClick={l.selected ? undefined : () => onSelectRoute?.(l.index)}
+        >
+          <RouteLabelBody label={l.label} selected={l.selected} />
+        </AdvancedMarker>
       ))}
-    </Pane>
+    </>
   );
 }
 
+function SpotPopup({ spot }: { spot: Spot }) {
+  const category = spotCategory(spot);
+  return (
+    <div style={{ fontSize: 13, lineHeight: 1.5, color: COLOR.ink, minWidth: 150 }}>
+      <strong>{spot.name}</strong>
+      {category && (
+        <span style={{ marginLeft: "6px", fontSize: "12px", color: COLOR.inkSub }}>
+          {category}
+        </span>
+      )}
+      {spot.description && !KNOWN_CATEGORIES.has(spot.description) && <><br />{spot.description}</>}
+      {(spot.durationMinutes || spot.tags?.length) && (
+        <div style={{ marginTop: "6px", display: "flex", gap: "4px", flexWrap: "wrap" }}>
+          {spot.durationMinutes && (
+            <span style={CHIP_STYLE}>
+              目安{spot.durationMinutes}分
+            </span>
+          )}
+          {spot.tags?.slice(0, 4).map((tag) => (
+            <span key={tag} style={CHIP_STYLE}>
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+      {spot.photoUrl && (
+        <div style={{ marginTop: "6px" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={spot.photoUrl} alt={spot.name} style={{ width: "100%", borderRadius: "6px", maxHeight: "120px", objectFit: "cover" }} />
+          {spot.photoAttribution && (
+            <div style={{ marginTop: "2px", fontSize: "11px", lineHeight: 1.4, color: COLOR.inkSub }}>
+              写真:{" "}
+              {spot.photoAttribution.uri ? (
+                <a href={spot.photoAttribution.uri} target="_blank" rel="noopener noreferrer" style={{ color: COLOR.inkSub, textDecoration: "underline" }}>
+                  {spot.photoAttribution.name}
+                </a>
+              ) : (
+                spot.photoAttribution.name
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {spot.rating != null && (
+        <div style={{ marginTop: "4px", fontSize: "12px", color: COLOR.ink, fontVariantNumeric: "tabular-nums" }}>
+          {"★".repeat(Math.round(spot.rating))}{"☆".repeat(5 - Math.round(spot.rating))}
+          {" "}{spot.rating.toFixed(1)}
+          <span style={{ color: COLOR.inkSub }}>（{spot.reviewCount?.toLocaleString()}件）</span>
+        </div>
+      )}
+      {/* Googleの地図の上に出すので「Google Maps」の帰属表示は足さない（写真の撮影者の表記は必須なので上に残している） */}
+    </div>
+  );
+}
+
+function AshFallPopup({ ashFall }: { ashFall: AshFallData }) {
+  return (
+    <div style={{ fontSize: "12px", lineHeight: "1.6", color: COLOR.ink }}>
+      <strong>桜島 降灰シミュレーション</strong>
+      <br />
+      風向き: {ashFall.windDirection}°、降灰方向: {ashFall.ashFallDirection}°
+      <br />
+      風速: {ashFall.windSpeed.toFixed(1)} m/s
+      <br />
+      <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
+        更新: {new Date(ashFall.updatedAt).toLocaleString("ja-JP")}
+      </span>
+      <br />
+      <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
+        気象データをもとにした近似表示です
+      </span>
+    </div>
+  );
+}
+
+const PICK_BUTTON: CSSProperties = {
+  display: "block",
+  width: "100%",
+  textAlign: "left",
+  fontSize: "13px",
+  fontWeight: 500,
+  padding: "7px 10px",
+  marginTop: "4px",
+  borderRadius: "6px",
+  border: `1px solid ${COLOR.lineStrong}`,
+  background: COLOR.surface,
+  color: COLOR.ink,
+  cursor: "pointer",
+};
+
+// いま開いている吹き出し（Leafletと同じく同時に1つだけ）
+type PopupTarget =
+  | { kind: "spot"; name: string }
+  | { kind: "featured"; name: string }
+  | { kind: "start" }
+  | { kind: "goal" }
+  | { kind: "waypoint"; index: number }
+  | { kind: "sakurajima" }
+  | { kind: "ash"; at: LatLng }
+  | { kind: "pick"; point: LatLng };
+
 const NO_SPOTS: Spot[] = [];
 
-export default function Map({
-  spots,
-  route,
-  altRoutes,
-  selectedRouteLabel,
-  onSelectRoute,
-  start,
-  goal,
-  waypointMarkers,
-  ashFall,
-  focusedSpot,
-  focusKey,
-  featuredSpots,
-  onPickPoint,
-  canAddWaypoint = true,
-}: {
+type SceneProps = {
   spots: Spot[];
   route?: [number, number][] | null;
   altRoutes?: RouteLabel[] | null;
@@ -647,8 +662,42 @@ export default function Map({
   // 指定すると、地図クリックで出発地・目的地・経由地を選べる
   onPickPoint?: (role: PickRole, point: LatLng) => void;
   canAddWaypoint?: boolean;
-}) {
+};
+
+// 地図ができてから描くもの（ピン・経路・降灰・吹き出し）。地図の本体は MapView で1回だけ作る
+function Scene(props: SceneProps) {
+  const map = useMap();
+  if (!map) return null;
+  return <SceneInner map={map} {...props} />;
+}
+
+function SceneInner({
+  map,
+  spots,
+  route,
+  altRoutes,
+  selectedRouteLabel,
+  onSelectRoute,
+  start,
+  goal,
+  waypointMarkers,
+  ashFall,
+  focusedSpot,
+  focusKey,
+  featuredSpots,
+  onPickPoint,
+  canAddWaypoint = true,
+}: SceneProps & { map: google.maps.Map }) {
   const featured = featuredSpots ?? NO_SPOTS;
+  const zoom = useZoom(map);
+  const [popup, setPopup] = useState<PopupTarget | null>(null);
+  // 吹き出しのボタンを押した直後に、同じ操作が地図クリックとして二重に届くことがあるため抑止する
+  const ignoreClicksUntilRef = useRef(0);
+  const onPickPointRef = useRef(onPickPoint);
+  useEffect(() => {
+    onPickPointRef.current = onPickPoint;
+  });
+
   const fixedPoints = useMemo<(LatLng & { teardrop?: boolean })[]>(
     () => [
       ...(start ? [{ ...start, teardrop: true }] : []),
@@ -659,97 +708,248 @@ export default function Map({
     ],
     [start, goal, waypointMarkers, ashFall, featured]
   );
+
+  // 地図の空白部分をクリック/タップしたら、出発地・目的地・経由地に設定する吹き出しを出す
+  // （POIのクリックは clickableIcons: false で止めてあるので、ここに届くのは空白のクリックだけ）
+  useEffect(() => {
+    const listener = map.addListener("click", (e: google.maps.MapMouseEvent) => {
+      if (Date.now() < ignoreClicksUntilRef.current) return;
+      if (!e.latLng) return;
+      if (!onPickPointRef.current) {
+        setPopup(null);
+        return;
+      }
+      setPopup({ kind: "pick", point: { lat: e.latLng.lat(), lng: e.latLng.lng() } });
+    });
+    return () => listener.remove();
+  }, [map]);
+
+  // 右上の降灰カードや画面の端に隠れないよう、吹き出しが入る余白を取って地図を動かす
+  const pickKey = popup?.kind === "pick" ? `${popup.point.lat},${popup.point.lng}` : null;
+  useEffect(() => {
+    if (!pickKey) return;
+    const [lat, lng] = pickKey.split(",").map(Number);
+    panPointIntoView(map, { lat, lng }, { top: 240, bottom: 40, left: 100, right: 100 });
+  }, [pickKey, map]);
+
+  // 一覧から選ばれたスポットへ寄って吹き出しを開く
+  useEffect(() => {
+    if (!focusedSpot?.name) return;
+    const spot = spots.find((s) => s.name === focusedSpot.name);
+    if (!spot) return;
+
+    let opened = false;
+    let idleListener: google.maps.MapsEventListener | null = null;
+    const open = () => {
+      if (opened) return;
+      opened = true;
+      idleListener?.remove();
+      setPopup({ kind: "spot", name: spot.name });
+    };
+
+    // タブ切替で地図が非表示→表示になる場合があるため少し遅らせて動かす
+    const timer = setTimeout(() => {
+      map.panTo({ lat: spot.lat, lng: spot.lng });
+      if ((map.getZoom() ?? 0) < 15) map.setZoom(15);
+      idleListener = map.addListener("idle", open);
+      // 動かす必要がなく idle が来ない場合の保険
+      setTimeout(open, 1200);
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      idleListener?.remove();
+      opened = true;
+    };
+  }, [focusedSpot?.name, focusKey, spots, map]);
+
+  const visible = getVisibleSpots(spots, zoom);
+  const focusedName = focusedSpot?.name;
+  const ashPath = useMemo(
+    () => (ashFall ? calcAshFallCone(ashFall.ashFallDirection, ashFall.windSpeed).map(([lat, lng]) => ({ lat, lng })) : null),
+    [ashFall]
+  );
+
+  const choose = (role: PickRole, point: LatLng) => {
+    ignoreClicksUntilRef.current = Date.now() + 500;
+    onPickPoint?.(role, point);
+    setPopup(null);
+  };
+
+  // 開いている吹き出しの位置・内容
+  let popupView: { position: LatLng; offset: [number, number]; body: ReactNode; autoPan?: boolean } | null = null;
+  if (popup) {
+    switch (popup.kind) {
+      case "spot": {
+        const s = spots.find((x) => x.name === popup.name);
+        if (s) popupView = { position: s, offset: POPUP_OFFSET.circle, body: <SpotPopup spot={s} /> };
+        break;
+      }
+      case "featured": {
+        const s = featured.find((x) => x.name === popup.name);
+        if (s) {
+          popupView = {
+            position: s,
+            offset: POPUP_OFFSET.featured,
+            body: (
+              <div style={{ fontSize: 13, color: COLOR.ink }}>
+                <strong>{s.name}</strong>
+                {s.description && <><br /><span style={{ fontSize: "12px" }}>{s.description}</span></>}
+              </div>
+            ),
+          };
+        }
+        break;
+      }
+      case "start":
+        if (start) popupView = { position: start, offset: POPUP_OFFSET.teardrop, body: <div style={{ fontSize: 13, color: COLOR.ink }}>出発地</div> };
+        break;
+      case "goal":
+        if (goal) popupView = { position: goal, offset: POPUP_OFFSET.teardrop, body: <div style={{ fontSize: 13, color: COLOR.ink }}>目的地</div> };
+        break;
+      case "waypoint": {
+        const wp = waypointMarkers?.[popup.index];
+        if (wp) {
+          popupView = {
+            position: wp,
+            offset: POPUP_OFFSET.teardrop,
+            body: <div style={{ fontSize: 13, color: COLOR.ink }}>経由地 {popup.index + 1}: {wp.name}</div>,
+          };
+        }
+        break;
+      }
+      case "sakurajima":
+        if (ashFall) popupView = { position: { lat: SAKURAJIMA[0], lng: SAKURAJIMA[1] }, offset: POPUP_OFFSET.circle, body: <div style={{ fontSize: 13, color: COLOR.ink }}>桜島</div> };
+        break;
+      case "ash":
+        if (ashFall) popupView = { position: popup.at, offset: POPUP_OFFSET.none, body: <AshFallPopup ashFall={ashFall} /> };
+        break;
+      case "pick":
+        if (onPickPoint) {
+          const point = popup.point;
+          popupView = {
+            position: point,
+            offset: POPUP_OFFSET.none,
+            autoPan: false,
+            body: (
+              <div style={{ minWidth: "150px", color: COLOR.ink }}>
+                <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を設定</div>
+                <button type="button" style={PICK_BUTTON} onClick={() => choose("start", point)}>出発地にする</button>
+                <button type="button" style={PICK_BUTTON} onClick={() => choose("goal", point)}>目的地にする</button>
+                {canAddWaypoint && (
+                  <button type="button" style={PICK_BUTTON} onClick={() => choose("waypoint", point)}>経由地に追加</button>
+                )}
+              </div>
+            ),
+          };
+        }
+        break;
+    }
+  }
+  const popupKey = popup ? JSON.stringify(popup) : "";
+
   return (
-    <MapContainer
-      center={[31.5889, 130.5478]}
-      zoom={13}
-      className="h-full w-full"
-    >
-      <TileLayer
-        className="tile-quiet"
-        attribution='<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">地理院タイル</a>'
-        url="https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"
-        minZoom={5}
-        maxZoom={18}
-        maxNativeZoom={18}
-      />
-      <AttributionPrefix />
+    <>
+      {/* 経路。代わりの経路は灰色で、押すと切り替わる（主経路は押しても地図クリックとして扱う） */}
       {altRoutes && altRoutes.map((alt, i) => (
         <Polyline
           key={`alt-${i}`}
-          positions={toLatLng(alt.coordinates)}
-          pathOptions={{ color: COLOR.lineStrong, weight: 6, opacity: 0.7, bubblingMouseEvents: false }}
-          eventHandlers={{ click: () => onSelectRoute?.(i) }}
+          path={toPath(alt.coordinates)}
+          strokeColor={COLOR.lineStrong}
+          strokeWeight={6}
+          strokeOpacity={0.7}
+          zIndex={1}
+          clickable
+          onClick={() => onSelectRoute?.(i)}
         />
       ))}
       {route && route.length > 0 && (
         <Polyline
-          positions={toLatLng(route)}
-          pathOptions={{ color: COLOR.primary, weight: 6, opacity: 0.9 }}
+          path={toPath(route)}
+          strokeColor={COLOR.primary}
+          strokeWeight={6}
+          strokeOpacity={0.9}
+          zIndex={2}
+          clickable={false}
         />
       )}
+
       {start && (
-        <Marker position={[start.lat, start.lng]} icon={startIcon}>
-          <Popup>出発地</Popup>
-        </Marker>
+        <AdvancedMarker position={start} onClick={() => setPopup({ kind: "start" })}>
+          <TeardropBody label="A" color={COLOR.primary} />
+        </AdvancedMarker>
       )}
       {waypointMarkers && waypointMarkers.map((wp, i) => (
-        <Marker key={`wp-${i}`} position={[wp.lat, wp.lng]} icon={makeWaypointIcon(i + 1)}>
-          <Popup>経由地 {i + 1}: {wp.name}</Popup>
-        </Marker>
+        <AdvancedMarker key={`wp-${i}`} position={wp} onClick={() => setPopup({ kind: "waypoint", index: i })}>
+          <TeardropBody label={String(i + 1)} color={COLOR.primary} />
+        </AdvancedMarker>
       ))}
       {goal && (
-        <Marker position={[goal.lat, goal.lng]} icon={goalIcon}>
-          <Popup>目的地</Popup>
-        </Marker>
+        <AdvancedMarker position={goal} onClick={() => setPopup({ kind: "goal" })}>
+          <TeardropBody label="B" color={COLOR.accent} />
+        </AdvancedMarker>
       )}
-      {ashFall && (
+
+      {ashFall && ashPath && (
         <>
+          {/* 塗りは多角形、破線の縁は別の線で描く（多角形の縁は破線にできないため） */}
           <Polygon
-            positions={calcAshFallCone(ashFall.ashFallDirection, ashFall.windSpeed)}
-            pathOptions={{
-              color: COLOR.inkSub,
-              fillColor: COLOR.lineStrong,
-              fillOpacity: 0.3,
-              weight: 1,
-              opacity: 0.5,
-              dashArray: "4 4",
-              bubblingMouseEvents: false,
+            paths={ashPath}
+            strokeWeight={0}
+            fillColor={COLOR.lineStrong}
+            fillOpacity={0.3}
+            zIndex={1}
+            clickable
+            onClick={(e) => {
+              if (e.latLng) setPopup({ kind: "ash", at: { lat: e.latLng.lat(), lng: e.latLng.lng() } });
             }}
+          />
+          <Polyline
+            path={[...ashPath, ashPath[0]]}
+            strokeOpacity={0}
+            icons={[{ icon: { path: "M 0,-2 0,2", strokeColor: COLOR.inkSub, strokeOpacity: 0.5, strokeWeight: 1, scale: 1 }, offset: "0", repeat: "8px" }]}
+            zIndex={1}
+            clickable={false}
+          />
+          <AdvancedMarker
+            position={{ lat: SAKURAJIMA[0], lng: SAKURAJIMA[1] }}
+            {...ANCHOR_CENTER}
+            onClick={() => setPopup({ kind: "sakurajima" })}
           >
-            <Popup>
-              <div style={{ fontSize: "12px", lineHeight: "1.6" }}>
-                <strong>桜島 降灰シミュレーション</strong>
-                <br />
-                風向き: {ashFall.windDirection}°、降灰方向: {ashFall.ashFallDirection}°
-                <br />
-                風速: {ashFall.windSpeed.toFixed(1)} m/s
-                <br />
-                <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
-                  更新: {new Date(ashFall.updatedAt).toLocaleString("ja-JP")}
-                </span>
-                <br />
-                <span style={{ color: COLOR.inkSub, fontSize: "12px" }}>
-                  気象データをもとにした近似表示です
-                </span>
-              </div>
-            </Popup>
-          </Polygon>
-          <Marker position={SAKURAJIMA} icon={sakurajimaIcon}>
-            <Popup>桜島</Popup>
-          </Marker>
+            <CircleBody bg={COLOR.ink}>桜</CircleBody>
+          </AdvancedMarker>
         </>
       )}
+
       {featured.map((spot) => (
-        <Marker key={`featured-${spot.name}`} position={[spot.lat, spot.lng]} icon={featuredIcon} title={spot.name}>
-          <Popup>
-            <strong>{spot.name}</strong>
-            {spot.description && <><br /><span style={{ fontSize: "12px" }}>{spot.description}</span></>}
-          </Popup>
-        </Marker>
+        <AdvancedMarker
+          key={`featured-${spot.name}`}
+          position={spot}
+          title={spot.name}
+          {...ANCHOR_CENTER}
+          onClick={() => setPopup({ kind: "featured", name: spot.name })}
+        >
+          <FeaturedBody />
+        </AdvancedMarker>
       ))}
-      <ZoomAwareSpots spots={spots} focusedSpotName={focusedSpot?.name} focusKey={focusKey} />
+
+      {visible.map((spot, i) => {
+        const selected = spot.name === focusedName;
+        return (
+          <AdvancedMarker
+            key={`${spot.name}-${i}`}
+            position={spot}
+            zIndex={selected ? 1000 : undefined}
+            {...ANCHOR_CENTER}
+            onClick={() => setPopup({ kind: "spot", name: spot.name })}
+          >
+            <CategoryBody category={spotCategory(spot) ?? "その他"} selected={selected} />
+          </AdvancedMarker>
+        );
+      })}
+
       <RouteLabels
+        zoom={zoom}
         route={route}
         selectedLabel={selectedRouteLabel}
         altRoutes={altRoutes}
@@ -757,9 +957,68 @@ export default function Map({
         spots={spots}
         fixedPoints={fixedPoints}
       />
-      {onPickPoint && <MapPicker onPick={onPickPoint} canAddWaypoint={canAddWaypoint} />}
-      <InvalidateSize />
-      <FitBounds spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />
-    </MapContainer>
+
+      {popupView && (
+        <InfoWindow
+          key={popupKey}
+          position={popupView.position}
+          pixelOffset={popupView.offset}
+          maxWidth={280}
+          disableAutoPan={popupView.autoPan === false}
+          onCloseClick={() => setPopup(null)}
+        >
+          {popupView.body}
+        </InfoWindow>
+      )}
+
+      <FitBounds map={map} spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />
+    </>
+  );
+}
+
+function MapUnavailable() {
+  return (
+    <div className="flex h-full w-full items-center justify-center bg-ground px-6 text-center text-sm text-ink-sub">
+      地図を表示できません（APIキーが未設定です）
+    </div>
+  );
+}
+
+export default function MapView({
+  visible = true,
+  ...sceneProps
+}: SceneProps & {
+  // 地図が画面に出ているか。スマホで地図タブを開くまでは地図を作らず、一度作ったら破棄しない
+  visible?: boolean;
+}) {
+  const [activated, setActivated] = useState(visible);
+  if (visible && !activated) setActivated(true);
+
+  if (!API_KEY) return <MapUnavailable />;
+  if (!activated) return null;
+
+  return (
+    <APIProvider apiKey={API_KEY} language="ja" region="JP">
+      <GoogleMap
+        className="h-full w-full"
+        mapId={MAP_ID}
+        defaultCenter={{ lat: 31.5889, lng: 130.5478 }}
+        defaultZoom={13}
+        minZoom={MIN_ZOOM}
+        // 地図が画面いっぱいでページはスクロールしないので、1本指で動かせる greedy にする
+        gestureHandling="greedy"
+        // 店・施設のアイコンを押しても Google の標準ポップアップを出さず、こちらの地点選択に回す
+        clickableIcons={false}
+        zoomControl
+        streetViewControl={false}
+        mapTypeControl={false}
+        fullscreenControl={false}
+        // 北が上のまま（傾き・回転を許すと時間ラベルの置き場所の計算が合わなくなる）
+        tiltInteractionEnabled={false}
+        headingInteractionEnabled={false}
+      >
+        <Scene {...sceneProps} />
+      </GoogleMap>
+    </APIProvider>
   );
 }

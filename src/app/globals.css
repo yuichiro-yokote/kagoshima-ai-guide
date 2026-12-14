@@ -135,58 +135,6 @@ body {
   color: var(--color-ink-sub);
 }
 
-/* 地図（Leaflet）の見た目をトークンに合わせる */
-.leaflet-container {
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--color-ink);
-  background: var(--color-ground);
-}
-.leaflet-popup-content-wrapper {
-  border-radius: 8px;
-  box-shadow: 0 4px 8px rgba(43, 41, 38, 0.16);
-  color: var(--color-ink);
-}
-.leaflet-popup-content {
-  margin: 12px 14px;
-  line-height: 1.5;
-}
-.leaflet-popup-tip {
-  box-shadow: none;
-}
-.leaflet-container a.leaflet-popup-close-button {
-  color: var(--color-ink-sub);
-}
-.leaflet-touch .leaflet-bar,
-.leaflet-bar {
-  border: 1px solid var(--color-line-strong);
-  border-radius: 6px;
-  box-shadow: 0 1px 2px rgba(43, 41, 38, 0.16);
-  overflow: hidden;
-}
-.leaflet-bar a,
-.leaflet-bar a:hover {
-  color: var(--color-ink);
-  border-bottom-color: var(--color-line);
-}
-.leaflet-touch .leaflet-bar a:first-child,
-.leaflet-touch .leaflet-bar a:last-child {
-  border-radius: 0;
-}
-.leaflet-control-attribution {
-  background: var(--color-surface) !important;
-  color: var(--color-ink-sub);
-  border-top-left-radius: 4px;
-}
-.leaflet-control-attribution a {
-  color: var(--color-primary);
-}
-
-/* 地図タイルだけを控えめにする（ピン・経路・ポップアップ・降灰の色は変えない）。海と陸の差は残す */
-.tile-quiet {
-  filter: grayscale(0.9) contrast(0.65) brightness(1.12);
-}
-
 /*
  * Googleが定めるテキスト表記「Google Maps」の書式（Places APIの帰属表示の規定）。
  * Roboto・標準の太さ・グレー(#5E5E5E)・12px。色・大きさ・字体は変えない。

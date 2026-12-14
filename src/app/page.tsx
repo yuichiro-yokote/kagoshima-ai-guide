@@ -976,6 +976,8 @@ export default function Home() {
         {/* Map */}
         <div className={`relative isolate min-h-0 ${!isPhone ? "w-1/2" : activeTab === "map" ? "flex-1 w-full" : "hidden"}`}>
           <Map
+            // スマホは地図タブを開くまで地図を作らない（作った後は隠すだけで作り直さない）
+            visible={!isPhone || activeTab === "map"}
             spots={mode === "route" ? displayedSpots : enrichedChatSpots}
             route={routeCoords}
             altRoutes={mode === "route" && allRoutes.length > 1 ? allRoutes
