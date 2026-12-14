@@ -24,4 +24,4 @@ export const INPUT =
 export const CHIP = "text-xs rounded-chip border border-line text-ink-sub px-2 py-0.5";
 
 // ヘッダー背景の写真（差し替えるときはここだけ変える）
-export const HEADER_IMAGE = "/header-bg.png";
+export const HEADER_IMAGE = "/header-bg.jpg";
