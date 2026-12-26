@@ -1,6 +1,6 @@
 // Google Places の写真をサーバー経由で返す（APIキーをブラウザに出さないため）
 const REF_PATTERN = /^[A-Za-z0-9_-]{10,1000}$/;
-const ALLOWED_WIDTHS = new Set(["200", "300"]);
+const ALLOWED_WIDTHS = new Set(["480"]);
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);

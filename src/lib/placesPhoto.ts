@@ -51,7 +51,7 @@ export function parsePhotoAttribution(htmlAttributions: unknown): PhotoAttributi
 type PlacePhoto = { photo_reference?: string; html_attributions?: unknown };
 
 // 検索結果の先頭の写真から、自サーバー経由の画像URLと出典を作る
-export function buildPhoto(photo: PlacePhoto | undefined, width: 200 | 300): { photoUrl?: string; photoAttribution?: PhotoAttribution } {
+export function buildPhoto(photo: PlacePhoto | undefined, width: 480): { photoUrl?: string; photoAttribution?: PhotoAttribution } {
   if (!photo?.photo_reference) return {};
   return {
     photoUrl: `/api/photo?ref=${encodeURIComponent(photo.photo_reference)}&w=${width}`,

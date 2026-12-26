@@ -1,12 +1,15 @@
-import spotsData from "@/data/kagoshima_spots.json";
-import restaurantsData from "@/data/kagoshima_restaurants.json";
-import { buildPhoto, type PhotoAttribution } from "@/lib/placesPhoto";
+import { SPOTS, RESTAURANTS } from "@/lib/recommend";
+import { fetchPlaceInfo } from "@/lib/places";
+import type { PhotoAttribution } from "@/lib/placesPhoto";
 
 export type RouteSpot = {
   name: string;
   lat: number;
   lng: number;
   category: string;
+  detail?: string;
+  minutes?: number;
+  tags?: string[];
   rating?: number;
   reviewCount?: number;
   photoUrl?: string;
@@ -54,82 +57,36 @@ const NUM_SEGMENTS = 5;
 // 道のりからこの距離以内を「沿道」とみなす。なければ最も近い1件を、広げた距離まで探す
 const NEAR_ROUTE_M = 300;
 const FALLBACK_ROUTE_M = 1000;
-// 旧Places APIは上限超過でもHTTP 200で返し、statusに理由を入れる
-const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
-
 // 入力の座標の上限
 const MAX_COORD_POINTS = 2000;
 const MAX_BBOX_SPAN_DEG = 2;
 
-type SpotInfo = { rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: PhotoAttribution; limited?: boolean };
-
-// スポット名と座標でGoogle Places Nearby Searchを呼び、評価を返す
-async function fetchSpotInfo(
-  name: string,
-  lat: number,
-  lng: number,
-): Promise<SpotInfo> {
-  const apiKey = process.env.GOOGLE_PLACES_API_KEY;
-  if (!apiKey) return {};
-
-  const url = new URL("https://maps.googleapis.com/maps/api/place/nearbysearch/json");
-  url.searchParams.set("location", `${lat},${lng}`);
-  url.searchParams.set("radius", "100");
-  url.searchParams.set("keyword", name);
-  url.searchParams.set("key", apiKey);
-
-  try {
-    const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
-    if (res.status === 429) return { limited: true };
-    if (!res.ok) return {};
-    const data = await res.json();
-    if (LIMIT_STATUSES.has(data.status)) return { limited: true };
-    const top = data.results?.[0];
-    if (!top) return {};
-
-    // 写真はキーが外に出ないよう、自サーバーの /api/photo 経由で配る
-    const { photoUrl, photoAttribution } = buildPhoto(top.photos?.[0], 200);
-
-    return {
-      rating: top.rating,
-      reviewCount: top.user_ratings_total ?? 0,
-      photoUrl,
-      photoAttribution,
-    };
-  } catch {
-    return {};
-  }
-}
-
-type SpotEntry = { name?: unknown; category?: unknown; lat?: unknown; lng?: unknown };
-
-// tier 1: 観光 / tier 2: 厳選した飲食店 / tier 3: 歴史（文化財の一覧で、持ち運べる物も含むため後回し） / tier 4: オープンデータの飲食店
-type Candidate = { name: string; lat: number; lng: number; category: string; tier: number };
+// tier が小さいほど先に選ぶ。定番の観光地と有名店を先に、銅像や石碑などの小さな史跡は後にする
+type Candidate = { name: string; lat: number; lng: number; category: string; tier: number; detail: string; minutes: number; tags: string[] };
 
 function buildCandidates(): Candidate[] {
-  const out: Candidate[] = [];
-  const seen = new Set<string>();
-  const add = (e: SpotEntry, category: string, tier: number) => {
-    const { name, lat, lng } = e;
-    if (typeof name !== "string" || !name.trim()) return;
-    if (typeof lat !== "number" || !Number.isFinite(lat) || typeof lng !== "number" || !Number.isFinite(lng)) return;
-    const key = `${name.trim()}|${lat.toFixed(4)}|${lng.toFixed(4)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({ name: name.trim(), lat, lng, category, tier });
-  };
-  const spotEntries = spotsData as SpotEntry[];
-  for (const e of spotEntries) {
-    if (e.category === "tourism") add(e, "観光", 1);
-  }
-  for (const e of restaurantsData as SpotEntry[]) add(e, "飲食", 2);
-  for (const e of spotEntries) {
-    if (e.category === "history") add(e, "観光", 3);
-  }
-  for (const e of spotEntries) {
-    if (e.category === "gourmet") add(e, "飲食", 4);
-  }
-  return out;
+  return [
+    ...SPOTS.map((s) => ({
+      name: s.name,
+      lat: s.lat,
+      lng: s.lng,
+      category: s.tags.includes("買い物") ? "買い物" : s.name.includes("展望") ? "展望" : "観光",
+      tier: 4 - s.popularity,
+      detail: s.description,
+      minutes: s.minutes,
+      tags: s.tags,
+    })),
+    ...RESTAURANTS.map((r) => ({
+      name: r.name,
+      lat: r.lat,
+      lng: r.lng,
+      category: "飲食",
+      tier: r.popularity === 3 ? 1.5 : 2.5,
+      detail: r.description,
+      minutes: r.minutes,
+      tags: [r.genre],
+    })),
+  ];
 }
 
 const CANDIDATES = buildCandidates();
@@ -267,7 +224,7 @@ export async function POST(req: Request) {
       if (spots.length >= MAX_SPOTS) break;
       if (round < segSpots.length) {
         const c = segSpots[round];
-        spots.push({ name: c.name, lat: c.lat, lng: c.lng, category: c.category });
+        spots.push({ name: c.name, lat: c.lat, lng: c.lng, category: c.category, detail: c.detail, minutes: c.minutes, tags: c.tags });
         added = true;
       }
     }
@@ -278,9 +235,9 @@ export async function POST(req: Request) {
   let limited = false;
   const spotsWithRatings: RouteSpot[] = await Promise.all(
     spots.map(async (spot) => {
-      const { rating, reviewCount, photoUrl, photoAttribution, limited: hitLimit } = await fetchSpotInfo(spot.name, spot.lat, spot.lng);
+      const { limited: hitLimit, lat, lng, ...info } = await fetchPlaceInfo(spot.name, spot.lat, spot.lng);
       if (hitLimit) limited = true;
-      return { ...spot, rating, reviewCount, photoUrl, photoAttribution };
+      return { ...spot, ...info, lat: lat ?? spot.lat, lng: lng ?? spot.lng };
     })
   );
 

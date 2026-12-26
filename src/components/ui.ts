@@ -29,3 +29,14 @@ export const LOADING_TEXT = "loading-text";
 
 // ヘッダー背景の写真（差し替えるときはここだけ変える）
 export const HEADER_IMAGE = "/header-bg.jpg";
+
+// 押して選ぶ小さなボタン（絞り込み・続きの質問・時間の選択）。選択中は PILL_ON
+const PILL_BASE = `inline-flex min-h-9 items-center rounded-full border px-3.5 text-[13px] font-medium transition-colors ${FOCUS_RING}`;
+export const PILL = `${PILL_BASE} border-line-strong bg-surface text-ink hover:border-primary hover:bg-primary-tint`;
+export const PILL_ON = `${PILL_BASE} border-primary bg-primary text-white`;
+
+// カードの中の主な操作
+export const CARD_BUTTON =
+  "inline-flex min-h-9 items-center gap-1 rounded-ctl border border-primary px-2.5 text-xs font-medium text-primary " +
+  "hover:bg-primary-tint disabled:border-line disabled:text-ink-sub disabled:hover:bg-transparent disabled:cursor-default " +
+  `transition-colors ${FOCUS_RING}`;

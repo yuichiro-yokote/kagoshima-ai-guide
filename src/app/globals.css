@@ -3,6 +3,7 @@
 /*
  * デザイントークン。既定のTailwindの色・角丸・影は無効にして、ここで決めた値だけを使う。
  * 色: 主色(primary)1つ＋暖色寄りの無彩色。accentは現在地・選択中のスポット・エラー・目的地のみ。
+ * cat-*: スポットの種類の色。地図のピンとカードの番号にだけ使う。
  * 角丸: ctl=ボタン/入力/タブ、panel=パネル/カード/ポップアップ、chip=チップ/タグ。
  * 影: 既定はなし。float=地図に浮く部品、overlay=ポップアップ・トースト・ドロップダウン。
  */
@@ -19,6 +20,10 @@
   --color-primary-hover: #174a65;
   --color-primary-tint: #e8f0f4;
   --color-accent: #b3263e;
+  /* 種類の色（地図のピンとカードの番号で共通。src/lib/category.ts と同じ値） */
+  --color-cat-view: #2f6b4f;
+  --color-cat-food: #a8500f;
+  --color-cat-shop: #6a4a86;
 
   --radius-*: initial;
   --radius-ctl: 6px;
@@ -90,25 +95,21 @@ body {
   color: var(--color-ink);
 }
 .prose-chat p {
-  margin: 0;
   line-height: 1.7;
 }
 .prose-chat ul {
   list-style: disc;
   padding-left: 1.4em;
-  margin: 0;
 }
 .prose-chat ol {
   list-style: decimal;
   padding-left: 1.6em;
-  margin: 0;
 }
 .prose-chat li {
-  margin: 0;
   line-height: 1.6;
 }
 .prose-chat li + li {
-  margin-top: 0.25em;
+  margin-top: 0.5em;
 }
 .prose-chat li > :is(ul, ol) {
   margin-top: 0.25em;
@@ -147,4 +148,33 @@ body {
   letter-spacing: 0;
   color: #5e5e5e;
   white-space: nowrap;
+}
+
+/* 横に送るカードの列。スクロールバーは出さず、カードの頭で止める */
+.card-rail {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.card-rail::-webkit-scrollbar {
+  display: none;
+}
+.card-rail > * {
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+/* 読み込み中のカードの面 */
+.skeleton {
+  background: var(--color-line);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    animation: loading-pulse 1.8s ease-in-out infinite;
+  }
+  .sheet-move {
+    transition: height 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
 }

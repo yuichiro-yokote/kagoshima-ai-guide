@@ -1,0 +1,68 @@
+{
+  "仙巌園": {
+    "src": "/spots/senganen.jpg",
+    "author": "KimonBerlin",
+    "license": "CC BY-SA 2.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Sengan-en_(4549033033).jpg"
+  },
+  "城山展望台": {
+    "src": "/spots/shiroyama.jpg",
+    "author": "Jody McIntyre",
+    "license": "CC BY-SA 2.0",
+    "page": "https://commons.wikimedia.org/wiki/File:View_of_Sakurajima_from_Shiroyama_Park_Observatory_-_Jan_27,_2010.jpg"
+  },
+  "照國神社": {
+    "src": "/spots/terukuni.jpg",
+    "author": "そらみみ",
+    "license": "CC BY-SA 3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Haiden_of_Terukuni_Shrine.JPG"
+  },
+  "いおワールドかごしま水族館": {
+    "src": "/spots/aquarium.jpg",
+    "author": "Hyppolyte de Saint-Rambert",
+    "license": "CC BY 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Kagoshima_Aquarium_Dolphin_Performance_deceember_2025_VLux5_hdsr_105.jpg"
+  },
+  "鶴丸城跡": {
+    "src": "/spots/goromon.jpg",
+    "author": "NMaia",
+    "license": "CC BY-SA 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:%E9%B9%BF%E5%85%90%E5%B3%B6%E7%9C%8C%E6%AD%B4%E5%8F%B2%E3%83%BB%E7%BE%8E%E8%A1%93%E3%82%BB%E3%83%B3%E3%82%BF%E3%83%BC%E9%BB%8E%E6%98%8E%E9%A4%A8.jpg"
+  },
+  "湯之平展望所": {
+    "src": "/spots/yunohira.jpg",
+    "author": "Hyppolyte de Saint-Rambert",
+    "license": "CC BY 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Yunohira_Observatory_(Sakurajima,_Kagoshima)_VLux5_hdsr_09.jpg"
+  },
+  "桜島フェリー": {
+    "src": "/spots/ferry.jpg",
+    "author": "NMaia",
+    "license": "CC BY-SA 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Sakurajima_ferry.jpg"
+  },
+  "桜島溶岩なぎさ公園足湯": {
+    "src": "/spots/nagisa.jpg",
+    "author": "そらみみ",
+    "license": "CC BY-SA 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Kagoshima_City_Sakurajima_Sea_Fishing_Park_from_Sakurajima_Lava_Beach_Park.jpg"
+  },
+  "維新ふるさと館": {
+    "src": "/spots/ishin.jpg",
+    "author": "鹿児島市",
+    "license": "CC BY 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Museum_of_Meiji_Restoration_with_Kotsuki-River.jpg"
+  },
+  "城山（城山展望台・城山自然遊歩道）": {
+    "src": "/spots/shiroyama.jpg",
+    "author": "Jody McIntyre",
+    "license": "CC BY-SA 2.0",
+    "page": "https://commons.wikimedia.org/wiki/File:View_of_Sakurajima_from_Shiroyama_Park_Observatory_-_Jan_27,_2010.jpg"
+  },
+  "鹿児島城御楼門": {
+    "src": "/spots/goromon.jpg",
+    "author": "NMaia",
+    "license": "CC BY-SA 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:%E9%B9%BF%E5%85%90%E5%B3%B6%E7%9C%8C%E6%AD%B4%E5%8F%B2%E3%83%BB%E7%BE%8E%E8%A1%93%E3%82%BB%E3%83%B3%E3%82%BF%E3%83%BC%E9%BB%8E%E6%98%8E%E9%A4%A8.jpg"
+  }
+}

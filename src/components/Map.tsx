@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
+import { categoryColor } from "@/lib/category";
+import { localPhoto } from "@/lib/localPhotos";
 import { APIProvider, Map as GoogleMap, AdvancedMarker, InfoWindow, Polyline, Polygon, useMap } from "@vis.gl/react-google-maps";
 
 // globals.css の @theme と同じ値（ピンやポップアップのインラインスタイルはCSS変数が使えない箇所があるため定数で持つ）
@@ -21,47 +23,7 @@ const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 // 高度なマーカー（AdvancedMarker）にはマップIDが必要。未設定のときは試験用のDEMO_MAP_IDで動かす
 const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAP_ID || "DEMO_MAP_ID";
 
-// 地図ピンの中の線画（白・線の太さ2・16px）
-const PIN_GLYPH: Record<string, string> = {
-  // 観光・展望・文化財
-  landmark:
-    '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
-  // 飲食
-  utensils:
-    '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
-};
-
-function Glyph({ name }: { name: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="#fff"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: PIN_GLYPH[name] }}
-    />
-  );
-}
-
-// 種類は絵柄で区別し、色は主色1つ（選択中のスポットだけ差し色）
-const CATEGORY_GLYPH: Record<string, string | null> = {
-  観光: "landmark",
-  文化財: "landmark",
-  展望: "landmark",
-  飲食: "utensils",
-  買い物: null,
-  トイレ: null,
-  駐車場: null,
-  その他: null,
-};
-
-const KNOWN_CATEGORIES = new Set(Object.keys(CATEGORY_GLYPH));
+const KNOWN_CATEGORIES = new Set(["観光", "文化財", "展望", "飲食", "買い物", "トイレ", "駐車場", "その他"]);
 
 const CHIP_STYLE: CSSProperties = {
   fontSize: "12px",
@@ -120,16 +82,14 @@ function TeardropBody({ label, color }: { label: string; color: string }) {
   );
 }
 
-function CategoryBody({ category, selected }: { category: string; selected: boolean }) {
-  const glyph = CATEGORY_GLYPH[category] ?? null;
+// スポットのピン。色は種類、番号は一覧のカードと同じ。選択中とカードに触れている間は大きくする
+function SpotBody({ category, number, selected, active }: { category: string; number: number; selected: boolean; active: boolean }) {
   return (
-    <CircleBody bg={selected ? COLOR.accent : COLOR.primary}>
-      {glyph ? (
-        <Glyph name={glyph} />
-      ) : (
-        <span style={{ display: "block", width: 8, height: 8, borderRadius: "50%", background: "#fff" }} />
-      )}
-    </CircleBody>
+    <div style={{ transform: selected || active ? "scale(1.2)" : undefined, transition: "transform 0.12s ease-out" }}>
+      <CircleBody bg={selected ? COLOR.accent : categoryColor(category)} size={32}>
+        <span style={{ fontVariantNumeric: "tabular-nums", fontSize: 14 }}>{number}</span>
+      </CircleBody>
+    </div>
   );
 }
 
@@ -204,6 +164,11 @@ export type Spot = {
   lng: number;
   description: string;
   category?: string;
+  // 手元のデータの説明文（経路沿いの一覧で使う）
+  detail?: string;
+  address?: string;
+  // 手元のデータで実在を確かめた場所
+  known?: boolean;
   durationMinutes?: number;
   tags?: string[];
   rating?: number;
@@ -302,6 +267,7 @@ function FitBounds({
   route,
   start,
   goal,
+  compact,
 }: {
   map: google.maps.Map;
   spots: Spot[];
@@ -309,7 +275,9 @@ function FitBounds({
   route: [number, number][] | null;
   start: LatLng | null;
   goal: LatLng | null;
+  compact: boolean;
 }) {
+  const padTop = compact ? ROUTE_PAD_TOP_COMPACT : ROUTE_PAD_TOP;
   const routeRef = useRef(route);
   const startRef = useRef(start);
   const goalRef = useRef(goal);
@@ -351,38 +319,29 @@ function FitBounds({
   // 経路が変わったときだけ経路全体に合わせる（地点を選び直しても地図を勝手に動かさない）
   useEffect(() => {
     if (!route || route.length === 0) return;
-    fit(() => fitView(map, toPath(route), 50, 18, ROUTE_PAD_TOP));
-  }, [route, map, fit]);
+    fit(() => fitView(map, toPath(route), compact ? 32 : 50, 18, padTop));
+  }, [route, map, fit, padTop, compact]);
 
   // 出発地・目的地が揃ったら両方が入る範囲に
   useEffect(() => {
     if (routeRef.current && routeRef.current.length > 0) return;
     if (!start || !goal) return;
-    fit(() => fitView(map, [start, goal], 80, 18, ROUTE_PAD_TOP));
-  }, [start, goal, map, fit]);
+    fit(() => fitView(map, [start, goal], compact ? 48 : 80, 18, padTop));
+  }, [start, goal, map, fit, padTop, compact]);
 
+  const pointsKey = (spots.length > 0 ? spots : featured).map((s) => `${s.lat},${s.lng}`).join("|");
   // それ以外はスポット（無ければ初期表示の定番スポット）に合わせる
   useEffect(() => {
     if (routeRef.current && routeRef.current.length > 0) return;
     if (startRef.current && goalRef.current) return;
-    const points = spots.length > 0 ? spots : featured;
+    const points = spots.length > 0 ? spots : featured.slice(0, compact ? 11 : undefined);
     if (points.length === 0) return;
-    fit(() => fitView(map, points, 50, 15));
-  }, [spots, featured, map, fit]);
+    fit(() => fitView(map, points, compact ? 36 : 50, 15, compact ? 56 : 50));
+    // 評価や写真が届いただけでは動かさない（場所が変わったときだけ合わせ直す）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointsKey, map, fit]);
 
   return null;
-}
-
-function getMaxSpots(zoom: number): number {
-  if (zoom >= 16) return Infinity;
-  if (zoom >= 14) return 30;
-  if (zoom >= 12) return 15;
-  return 5;
-}
-
-// ズームに応じて表示するスポット（評価の高い順に上限まで）
-function getVisibleSpots(spots: Spot[], zoom: number): Spot[] {
-  return [...spots].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, getMaxSpots(zoom));
 }
 
 function spotCategory(spot: Spot): string | undefined {
@@ -506,7 +465,7 @@ function RouteLabels({
   fixedPoints: (LatLng & { teardrop?: boolean })[];
 }) {
   const placed = useMemo(() => {
-    const obstacles: Obstacle[] = [...fixedPoints, ...getVisibleSpots(spots, zoom)].map((m) => {
+    const obstacles: Obstacle[] = [...fixedPoints, ...spots].map((m) => {
       const p = worldPoint(m.lat, m.lng, zoom);
       const teardrop = "teardrop" in m && m.teardrop;
       return { x: p.x, y: p.y + (teardrop ? TEARDROP_DY : 0), w: PIN_SIZE, h: PIN_SIZE };
@@ -598,6 +557,24 @@ function SpotPopup({ spot }: { spot: Spot }) {
   );
 }
 
+function FeaturedPopup({ spot }: { spot: Spot }) {
+  const photo = localPhoto(spot.name);
+  return (
+    <div style={{ fontSize: 12, lineHeight: 1.5, color: COLOR.ink, minWidth: 180 }}>
+      {photo && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={photo.src} alt="" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 6, marginBottom: 6 }} />
+      )}
+      {spot.description}
+      {photo && (
+        <div style={{ marginTop: 2, fontSize: 11, color: COLOR.inkSub }}>
+          写真: <a href={photo.page} target="_blank" rel="noopener noreferrer" style={{ color: COLOR.inkSub, textDecoration: "underline" }}>{photo.author} / {photo.license}</a>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AshFallPopup({ ashFall }: { ashFall: AshFallData }) {
   return (
     <div style={{ fontSize: "12px", lineHeight: "1.6", color: COLOR.ink }}>
@@ -643,7 +620,8 @@ type PopupTarget =
   | { kind: "pick"; point: LatLng };
 
 // 経路・地点に合わせるときの上の余白。右上の降灰カードと、点の上に伸びるA/Bの目印のぶん
-const ROUTE_PAD_TOP = 125;
+const ROUTE_PAD_TOP = 100;
+const ROUTE_PAD_TOP_COMPACT = 70;
 // 出発地・目的地・経由地の目印は、スポットのピンより前に出す（選択中のスポットは1000）
 const POINT_Z = 900;
 
@@ -662,6 +640,10 @@ type SceneProps = {
   waypointMarkers?: (LatLng & { name: string })[];
   ashFall?: AshFallData | null;
   focusedSpot?: Spot | null;
+  // 一覧で指しているスポット（ピンを大きくする）
+  hoveredName?: string | null;
+  // スマホの小さい地図。経路に合わせるときの余白を減らす
+  compact?: boolean;
   focusKey?: number;
   // 初期表示用の定番スポット（結果が出るまでの間だけ渡される）
   featuredSpots?: Spot[];
@@ -691,6 +673,8 @@ function SceneInner({
   waypointMarkers,
   ashFall,
   focusedSpot,
+  hoveredName,
+  compact = false,
   focusKey,
   featuredSpots,
   onPickPoint,
@@ -740,11 +724,13 @@ function SceneInner({
     panPointIntoView(map, { lat, lng }, { top: 240, bottom: 40, left: 100, right: 100 });
   }, [pickKey, map]);
 
-  // 一覧から選ばれたスポットへ寄って吹き出しを開く
+  // 一覧から選ばれたスポットへ寄って吹き出しを開く（評価が届いて spots が作り直されただけでは動かさない）
   useEffect(() => {
     if (!focusedSpot?.name) return;
-    const spot = spots.find((s) => s.name === focusedSpot.name);
+    const listed = spots.find((s) => s.name === focusedSpot.name);
+    const spot = listed ?? featured.find((s) => s.name === focusedSpot.name);
     if (!spot) return;
+    const kind = listed ? "spot" : "featured";
 
     let opened = false;
     let idleListener: google.maps.MapsEventListener | null = null;
@@ -752,7 +738,7 @@ function SceneInner({
       if (opened) return;
       opened = true;
       idleListener?.remove();
-      setPopup({ kind: "spot", name: spot.name });
+      setPopup({ kind, name: spot.name });
     };
 
     // タブ切替で地図が非表示→表示になる場合があるため少し遅らせて動かす
@@ -769,9 +755,8 @@ function SceneInner({
       idleListener?.remove();
       opened = true;
     };
-  }, [focusedSpot?.name, focusKey, spots, map]);
+  }, [focusedSpot?.name, focusKey, map]);
 
-  const visible = getVisibleSpots(spots, zoom);
   const focusedName = focusedSpot?.name;
   const ashPath = useMemo(
     () => (ashFall ? calcAshFallCone(ashFall.ashFallDirection, ashFall.windSpeed).map(([lat, lng]) => ({ lat, lng })) : null),
@@ -800,7 +785,7 @@ function SceneInner({
             position: s,
             offset: POPUP_OFFSET.featured,
             header: s.name,
-            body: s.description ? <div style={{ fontSize: 12, color: COLOR.ink }}>{s.description}</div> : undefined,
+            body: <FeaturedPopup spot={s} />,
           };
         }
         break;
@@ -938,17 +923,19 @@ function SceneInner({
         </AdvancedMarker>
       ))}
 
-      {visible.map((spot, i) => {
+      {spots.map((spot, i) => {
         const selected = spot.name === focusedName;
+        const active = spot.name === hoveredName;
         return (
           <AdvancedMarker
             key={`${spot.name}-${i}`}
             position={spot}
-            zIndex={selected ? 1000 : undefined}
+            title={spot.name}
+            zIndex={active ? 1100 : selected ? 1000 : 100 - i}
             {...ANCHOR_CENTER}
             onClick={() => setPopup({ kind: "spot", name: spot.name })}
           >
-            <CategoryBody category={spotCategory(spot) ?? "その他"} selected={selected} />
+            <SpotBody category={spotCategory(spot) ?? "その他"} number={i + 1} selected={selected} active={active} />
           </AdvancedMarker>
         );
       })}
@@ -978,7 +965,7 @@ function SceneInner({
         </InfoWindow>
       )}
 
-      <FitBounds map={map} spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />
+      <FitBounds map={map} spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} compact={compact} />
     </>
   );
 }
@@ -995,18 +982,8 @@ function MapUnavailable() {
   );
 }
 
-export default function MapView({
-  visible = true,
-  ...sceneProps
-}: SceneProps & {
-  // 地図が画面に出ているか。スマホで地図タブを開くまでは地図を作らず、一度作ったら破棄しない
-  visible?: boolean;
-}) {
-  const [activated, setActivated] = useState(visible);
-  if (visible && !activated) setActivated(true);
-
+export default function MapView(sceneProps: SceneProps) {
   if (!API_KEY) return <MapUnavailable />;
-  if (!activated) return null;
 
   return (
     <APIProvider apiKey={API_KEY} language="ja" region="JP">
@@ -1020,7 +997,8 @@ export default function MapView({
         gestureHandling="greedy"
         // 店・施設のアイコンを押しても Google の標準ポップアップを出さず、こちらの地点選択に回す
         clickableIcons={false}
-        zoomControl
+        zoomControl={!sceneProps.compact}
+        cameraControl={false}
         streetViewControl={false}
         mapTypeControl={false}
         fullscreenControl={false}
