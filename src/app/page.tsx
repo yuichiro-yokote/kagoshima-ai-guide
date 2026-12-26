@@ -248,7 +248,7 @@ export default function Home() {
   const enrichedChatSpots = useMemo(
     () =>
       spots
-        .map((s) => chatSpotDetails[s.name] ?? s)
+        .map((s) => (chatSpotDetails[s.name] ? { ...s, ...chatSpotDetails[s.name], description: s.description } : s))
         .filter((s) => s.rating != null || s.photoUrl),
     [spots, chatSpotDetails]
   );
@@ -268,7 +268,7 @@ export default function Home() {
       const detail = chatSpotDetails[spot.name];
       if (!detail || (detail.rating == null && !detail.photoUrl) || seen.has(spot.name)) continue;
       seen.add(spot.name);
-      rows.push({ ...spot, ...detail });
+      rows.push({ ...spot, ...detail, description: spot.description });
     }
     const cleaned = cleanText(text);
     for (const s of [...routeSpots, ...Object.values(chatSpotDetails)]) {
@@ -359,8 +359,7 @@ export default function Home() {
       if (spotsRes.ok) {
         const spotsData = await spotsRes.json();
         if (spotsData.limited) setPlacesLimited(true);
-        setRouteSpots(
-          spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: Spot["photoAttribution"] }) => ({
+        const found: Spot[] = spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: Spot["photoAttribution"] }) => ({
             name: s.name,
             lat: s.lat,
             lng: s.lng,
@@ -369,8 +368,10 @@ export default function Home() {
             reviewCount: s.reviewCount,
             photoUrl: s.photoUrl,
             photoAttribution: s.photoAttribution,
-          }))
-        );
+          }));
+        setRouteSpots(found);
+        // 同じ場所をチャットで紹介したときも、ここで取った座標・評価・写真を使う（Placesを呼び直さない）
+        setChatSpotDetails((prev) => ({ ...prev, ...Object.fromEntries(found.map((s) => [s.name, s])) }));
       } else {
         setRouteSpots([]);
         setSpotsError(true);
@@ -439,9 +440,9 @@ export default function Home() {
     const spotLines = routeSpots
       .map((s) => {
         const ratingStr = s.rating != null
-          ? ` ★${s.rating.toFixed(1)}（口コミ${s.reviewCount?.toLocaleString()}件）`
+          ? ` ★${s.rating.toFixed(1)}（${s.reviewCount?.toLocaleString()}件）`
           : "";
-        return `・${s.name}（${s.description}${ratingStr}）`;
+        return `・${s.name}（${s.description}${ratingStr}） (${s.lat}, ${s.lng})`;
       })
       .join("\n");
     const spareLabel = spareTime === "10" ? "約10分" : spareTime === "30" ? "約30分" : spareTime === "60" ? "約1時間" : "1時間以上";

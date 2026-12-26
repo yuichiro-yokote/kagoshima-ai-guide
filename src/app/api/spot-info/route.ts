@@ -1,4 +1,5 @@
 import { buildPhoto } from "@/lib/placesPhoto";
+import { findLocalPlace } from "@/lib/localPlaces";
 
 const MAX_SPOTS = 8;
 const MAX_NAME_LENGTH = 100;
@@ -33,7 +34,11 @@ export async function POST(req: Request) {
   if (!Array.isArray(rawSpots)) {
     return Response.json({ error: "spots must be an array" }, { status: 400 });
   }
-  const spots = rawSpots.filter(isValidSpot).slice(0, MAX_SPOTS);
+  // 座標はAIの回答から来るので、手元のデータにある場所は正しい座標に置き換える（近くの別の場所の評価・写真を拾わないため）
+  const spots = rawSpots.filter(isValidSpot).slice(0, MAX_SPOTS).map((s) => {
+    const known = findLocalPlace(s.name);
+    return known ? { ...s, lat: known.lat, lng: known.lng } : s;
+  });
 
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
   if (!apiKey || spots.length === 0) return Response.json({ spots: [] });
