@@ -25,6 +25,6 @@ export async function GET() {
       updatedAt: data.current.time,
     });
   } catch {
-    return NextResponse.json({ error: "気象データの取得に失敗しました" }, { status: 502 });
+    return NextResponse.json({ error: "降灰データを取得できませんでした。時間をおいて、もう一度お試しください。" }, { status: 502 });
   }
 }

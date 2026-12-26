@@ -1,7 +1,13 @@
+import { fetchPlaceInfo } from "@/lib/places";
+import { findLocalPlace } from "@/lib/localPlaces";
+import { RESTAURANTS, SPOTS } from "@/lib/recommend";
+
 const MAX_SPOTS = 8;
 const MAX_NAME_LENGTH = 100;
-// 旧Places APIは上限超過でもHTTP 200で返し、statusに理由を入れる
-const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
+type Detail = { minutes: number; tags: string[]; address: string };
+const DETAILS = new Map<string, Detail>();
+for (const r of RESTAURANTS) DETAILS.set(r.name, { minutes: r.minutes, tags: [r.genre], address: r.address });
+for (const s of SPOTS) DETAILS.set(s.name, { minutes: s.minutes, tags: s.tags, address: s.address });
 
 type SpotInput = { name: string; lat: number; lng: number; description: string };
 
@@ -31,51 +37,21 @@ export async function POST(req: Request) {
   if (!Array.isArray(rawSpots)) {
     return Response.json({ error: "spots must be an array" }, { status: 400 });
   }
-  const spots = rawSpots.filter(isValidSpot).slice(0, MAX_SPOTS);
-
-  const apiKey = process.env.GOOGLE_PLACES_API_KEY;
-  if (!apiKey || spots.length === 0) return Response.json({ spots: [] });
+  // 座標はAIの回答から来るので、手元のデータにある場所は正しい座標に置き換える（近くの別の場所の評価・写真を拾わないため）
+  const spots = rawSpots.filter(isValidSpot).slice(0, MAX_SPOTS).map((s) => {
+    const known = findLocalPlace(s.name);
+    if (!known) return s;
+    const detail = DETAILS.get(known.name) ?? DETAILS.get(s.name);
+    // known: 手元のデータで実在を確かめた場所。評価や写真が取れなくても画面に出せる
+    return { ...s, lat: known.lat, lng: known.lng, known: true, durationMinutes: detail?.minutes, tags: detail?.tags, address: detail?.address };
+  });
 
   let limited = false;
-
   const enriched = await Promise.all(
     spots.map(async (spot) => {
-      try {
-        const url = new URL("https://maps.googleapis.com/maps/api/place/nearbysearch/json");
-        url.searchParams.set("location", `${spot.lat},${spot.lng}`);
-        url.searchParams.set("radius", "200");
-        url.searchParams.set("keyword", spot.name);
-        url.searchParams.set("key", apiKey);
-
-        const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
-        if (res.status === 429) {
-          limited = true;
-          return spot;
-        }
-        if (!res.ok) return spot;
-        const data = await res.json();
-        if (LIMIT_STATUSES.has(data.status)) {
-          limited = true;
-          return spot;
-        }
-        const top = data.results?.[0];
-        if (!top) return spot;
-
-        // 写真はキーが外に出ないよう、自サーバーの /api/photo 経由で配る
-        let photoUrl: string | undefined;
-        if (top.photos?.[0]?.photo_reference) {
-          photoUrl = `/api/photo?ref=${encodeURIComponent(top.photos[0].photo_reference)}&w=300`;
-        }
-
-        return {
-          ...spot,
-          rating: top.rating,
-          reviewCount: top.user_ratings_total ?? 0,
-          photoUrl,
-        };
-      } catch {
-        return spot;
-      }
+      const { limited: hitLimit, lat, lng, ...info } = await fetchPlaceInfo(spot.name, spot.lat, spot.lng);
+      if (hitLimit) limited = true;
+      return { ...spot, ...info, lat: lat ?? spot.lat, lng: lng ?? spot.lng };
     })
   );
 

@@ -1,40 +1,93 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
-import { useState, useEffect, useRef, useMemo, type FormEvent } from "react";
+import { useState, useEffect, useRef, useMemo, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import dynamicImport from "next/dynamic";
-import type { Spot, AshFallData } from "@/components/Map";
+import type { Spot, AshFallData, LatLng, PickRole } from "@/components/Map";
 import type { UIMessage } from "ai";
 import LocationInput from "@/components/LocationInput";
 import Markdown from "react-markdown";
+import featuredSpotsData from "@/data/featured_spots.json";
+import {
+  ChatIcon, SearchIcon, MapPinIcon, RouteIcon, SwapIcon, LocateIcon, StopIcon, SendIcon, NewChatIcon, CloseIcon,
+} from "@/components/Icons";
+import { SpotCard, SpotListItem, GoogleMapsAttribution, hasGoogleContent } from "@/components/SpotCard";
+import { RouteTable } from "@/components/RouteTable";
+import { HomePanel } from "@/components/HomePanel";
+import { BottomSheet, SHEET_HEIGHT, type SheetSize } from "@/components/BottomSheet";
+import { PRIMARY_BUTTON, INPUT, FOCUS_RING, HEADER_IMAGE, LOADING_TEXT, PILL, PILL_ON, CARD_BUTTON } from "@/components/ui";
 
 const Map = dynamicImport(() => import("@/components/Map"), { ssr: false });
 
 type Mode = "chat" | "route";
 
+// 初回表示で地図に出す定番スポット（kagoshima_spots.json の観光スポットから抜粋）
+const FEATURED_SPOTS: Spot[] = featuredSpotsData.map((s) => ({
+  name: s.name,
+  lat: s.lat,
+  lng: s.lng,
+  description: s.description,
+}));
+
+// 横幅768px未満をスマホレイアウトとして扱う（ウィンドウの実幅に追従）
+const PHONE_QUERY = "(max-width: 767px)";
+function subscribePhoneLayout(onChange: () => void) {
+  const mql = window.matchMedia(PHONE_QUERY);
+  mql.addEventListener("change", onChange);
+  return () => mql.removeEventListener("change", onChange);
+}
+const getPhoneLayout = () => window.matchMedia(PHONE_QUERY).matches;
+const getServerPhoneLayout = () => false;
+
+// 地図で選んだ地点の表示名（座標は別に保持し、検索時はジオコーディングしない）
+const MAP_PICK_LABEL = "地図で選んだ地点";
+
+const EXAMPLE_ROUTES = [
+  { a: "鹿児島中央駅", b: "仙巌園" },
+  { a: "天文館", b: "城山展望台" },
+  { a: "鹿児島中央駅", b: "桜島港" },
+];
+
+const CURRENT_LOCATION_LABEL = "現在地";
+
+// 回答のあとに出す、続きの質問。すでに聞いたものは出さない
+const FOLLOW_UPS: { label: string; asked: RegExp }[] = [
+  { label: "ほかにはありますか？", asked: /^ほかには/ },
+  { label: "近くで食事するなら？", asked: /食事|ごはん|ランチ|お店|食べ/ },
+  { label: "もっと近い場所は？", asked: /もっと近/ },
+  { label: "雨でも行ける場所は？", asked: /雨/ },
+  { label: "車なしで行ける場所は？", asked: /車なし/ },
+  { label: "子どもと一緒ならどこがいい？", asked: /子ども|家族/ },
+];
+const MAX_FOLLOW_UPS = 4;
+
+const SPARE_TIMES = [
+  { value: "10", label: "10分" },
+  { value: "30", label: "30分" },
+  { value: "60", label: "1時間" },
+  { value: "over60", label: "1時間以上" },
+];
+
 const CATEGORIES = ["観光", "展望", "飲食", "買い物", "トイレ", "駐車場", "その他"] as const;
 type Category = typeof CATEGORIES[number];
-const DEFAULT_CATEGORIES: Category[] = ["観光", "展望", "飲食"];
-const CATEGORY_EMOJI: Record<Category, string> = {
-  観光: "🏛", 展望: "🔭", 飲食: "🍜", 買い物: "🛍", トイレ: "🚻", 駐車場: "🅿", その他: "📍",
-};
-const SPOT_CATEGORY_EMOJI: Record<string, string> = {
-  観光: "🏛",
-  文化財: "🏯",
-  飲食: "🍜",
-  展望: "🔭",
-  その他: "📍",
-};
+const DEFAULT_CATEGORIES: Category[] = ["観光", "展望", "飲食", "買い物"];
 
 type SortBy = "none" | "rating" | "reviewCount";
 type Waypoint = { value: string; coord: { lat: number; lng: number } | null };
 
+const NO_SPOTS: Spot[] = [];
 const MAX_WAYPOINTS = 3;
+const MAX_CHAT_SPOT_ROWS = 6;
 
-const CHAT_ERROR_TEXT = "ただいまAIチャットが混み合っているか、利用上限に達しています。時間をおいてお試しください。";
-const PLACES_LIMITED_TEXT = "評価・写真は本日の上限に達したため表示できません。";
+const CHAT_ERROR_TEXT = "AIチャットが混み合っているか、利用上限に達しています。時間をおいて、もう一度お試しください。";
+const PLACES_LIMITED_TEXT = "Googleの評価と写真は、本日の取得上限に達したため表示していません。";
 
-const ROUTE_FALLBACK_ERROR = "経路の検索に失敗しました。時間をおいてお試しください。";
+const ASHFALL_ERROR_TEXT = "降灰データを取得できませんでした。時間をおいて、もう一度お試しください。";
+const ROUTE_FALLBACK_ERROR = "経路を検索できませんでした。時間をおいて、もう一度お試しください。";
+const SPOTS_ERROR_TEXT = "スポットを取得できませんでした。時間をおいて、もう一度検索してください。";
+
+// 画面にそのまま出してよいエラー（それ以外の例外は一般的な文言に置き換える）
+class UserFacingError extends Error {}
 
 // 失敗レスポンスの本文が空・非JSONでも落ちないようにエラー文言を取り出す
 async function readErrorMessage(res: Response): Promise<string> {
@@ -75,46 +128,45 @@ function cleanText(text: string): string {
     .replace(/<!--SPOTS_JSON.*/gs, "")
     .replace(/<!--ROUTE_CONTEXT.*?ROUTE_CONTEXT-->/gs, "")
     .replace(/<!--ROUTE_CONTEXT.*/gs, "")
+    // 書いている途中の目印（「<!--SPO」など）を一瞬でも見せない
+    .replace(/<(!(-(-[A-Z_]*)?)?)?$/, "")
     .trim();
-}
-
-function renderStars(rating: number) {
-  const full = Math.round(rating);
-  return "★".repeat(full) + "☆".repeat(5 - full);
 }
 
 function getSpotCategory(spot: Spot): string {
   return spot.category ?? (CATEGORIES.includes(spot.description as Category) ? spot.description : "観光");
 }
 
-function getSpotEmoji(spot: Spot): string {
-  return SPOT_CATEGORY_EMOJI[getSpotCategory(spot)] ?? "📍";
-}
-
 export default function Home() {
-  const { messages, sendMessage, status, error } = useChat();
+  const { messages, sendMessage, setMessages, stop, status, error } = useChat();
   const [input, setInput] = useState("");
-  const [spots, setSpots] = useState<Spot[]>([]);
   const [chatSpotDetails, setChatSpotDetails] = useState<Record<string, Spot>>({});
   // 評価・写真の取得を一度依頼したスポット名（同じスポットで何度もPlacesを呼ばないため）
   const requestedSpotNamesRef = useRef<Set<string>>(new Set());
+  const [failedSpotNames, setFailedSpotNames] = useState<Set<string>>(new Set());
   const [placesLimited, setPlacesLimited] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const routeResultRef = useRef<HTMLDivElement>(null);
+  const lastQuestionRef = useRef<HTMLDivElement>(null);
 
+  // 左パネルの表示（チャット/経路検索）。PC・スマホ共通の唯一の状態
   const [mode, setMode] = useState<Mode>("chat");
-  const [layoutMode, setLayoutMode] = useState<"pc" | "sp">("pc");
-  const [spView, setSpView] = useState<"chat" | "route" | "map">("chat");
+  const isPhone = useSyncExternalStore(subscribePhoneLayout, getPhoneLayout, getServerPhoneLayout);
+  // スマホのみ：地図の上に重ねた引き出しの大きさ
+  const [sheet, setSheet] = useState<SheetSize>("half");
+  const [hoveredName, setHoveredName] = useState<string | null>(null);
+  const [isLocating, setIsLocating] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    const checkWidth = () => setLayoutMode(window.innerWidth < 768 ? "sp" : "pc");
-    checkWidth();
-    window.addEventListener("resize", checkWidth);
-    return () => window.removeEventListener("resize", checkWidth);
-  }, []);
   const [pointA, setPointA] = useState("");
   const [pointB, setPointB] = useState("");
-  const [coordA, setCoordA] = useState<{ lat: number; lng: number } | null>(null);
-  const [coordB, setCoordB] = useState<{ lat: number; lng: number } | null>(null);
+  const [coordA, setCoordA] = useState<LatLng | null>(null);
+  const [coordB, setCoordB] = useState<LatLng | null>(null);
+  // 検索中に入力欄が書き換えられたかを確かめるための、最新の入力値
+  const pointsRef = useRef({ a: "", b: "" });
+  useEffect(() => {
+    pointsRef.current = { a: pointA, b: pointB };
+  }, [pointA, pointB]);
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
   type RouteData = {
     coordinates: [number, number][];
@@ -129,6 +181,7 @@ export default function Home() {
   const [isSpotsLoading, setIsSpotsLoading] = useState(false);
   const [enabledCategories, setEnabledCategories] = useState<Set<Category>>(new Set(DEFAULT_CATEGORIES));
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [spotsError, setSpotsError] = useState(false);
   const [isRouteLoading, setIsRouteLoading] = useState(false);
 
   const [sortBy, setSortBy] = useState<SortBy>("none");
@@ -137,24 +190,26 @@ export default function Home() {
 
   const [showAshFall, setShowAshFall] = useState(false);
   const [ashFallData, setAshFallData] = useState<AshFallData | null>(null);
-  const [ashFallLoading, setAshFallLoading] = useState(false);
   const [ashFallError, setAshFallError] = useState<string | null>(null);
+  const ashFallLoading = showAshFall && !ashFallData && !ashFallError;
 
   const [focusedSpot, setFocusedSpot] = useState<Spot | null>(null);
   const [focusKey, setFocusKey] = useState(0);
 
   const isLoading = status === "streaming" || status === "submitted";
 
+  // AIが回答を返さずに終わったとき（空の返答）も、何も出ないままにしない
+  const lastMessage = messages[messages.length - 1];
+  const emptyReply = status === "ready" && lastMessage?.role === "assistant" && !cleanText(getTextContent(lastMessage));
+
+  const spots = useMemo(
+    () => messages.flatMap((msg) => (msg.role === "assistant" ? parseSpots(getTextContent(msg)) : [])),
+    [messages]
+  );
+
   useEffect(() => {
-    const allSpots: Spot[] = [];
-    for (const msg of messages) {
-      if (msg.role === "assistant") {
-        allSpots.push(...parseSpots(getTextContent(msg)));
-      }
-    }
-    setSpots(allSpots);
     // 新しいスポットがあればGoogle Places APIで詳細取得
-    const newSpots = allSpots.filter((s) => !chatSpotDetails[s.name] && !requestedSpotNamesRef.current.has(s.name));
+    const newSpots = spots.filter((s) => !chatSpotDetails[s.name] && !requestedSpotNamesRef.current.has(s.name));
     if (newSpots.length > 0) {
       for (const s of newSpots) requestedSpotNamesRef.current.add(s.name);
       fetch("/api/spot-info", {
@@ -171,27 +226,31 @@ export default function Home() {
             return next;
           });
         })
-        .catch(() => {});
+        .catch(() => setFailedSpotNames((prev) => new Set([...prev, ...newSpots.map((s) => s.name)])));
     }
-  }, [messages]);
+  }, [spots]);
 
+  // 経路が見つかったら、結果が見える位置まで送る
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    if (allRoutes.length > 0) routeResultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [allRoutes]);
+
+  // 質問を送ったら、その質問が上に来るようにする（回答は上から読めるよう、書いている間は動かさない）
+  const questionCount = messages.filter((m) => m.role === "user").length;
+  useEffect(() => {
+    if (questionCount > 0) lastQuestionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [questionCount]);
 
   useEffect(() => {
     if (!showAshFall) return;
     if (ashFallData) return;
-    setAshFallLoading(true);
-    setAshFallError(null);
     fetch("/api/ashfall")
       .then((r) => {
-        if (!r.ok) throw new Error("データ取得失敗");
+        if (!r.ok) throw new Error(ASHFALL_ERROR_TEXT);
         return r.json();
       })
       .then((d) => setAshFallData(d))
-      .catch((e) => setAshFallError(e.message))
-      .finally(() => setAshFallLoading(false));
+      .catch(() => setAshFallError(ASHFALL_ERROR_TEXT));
   }, [showAshFall, ashFallData]);
 
   const displayedSpots = useMemo(() => {
@@ -205,14 +264,88 @@ export default function Home() {
     return list;
   }, [routeSpots, enabledCategories, filterHighRating, sortBy]);
 
-  // チャットのスポットにGoogle Places情報（写真・評価）をマージし、情報が取れたものだけに限定
-  const enrichedChatSpots = useMemo(
-    () =>
-      spots
-        .map((s) => chatSpotDetails[s.name] ?? s)
-        .filter((s) => s.rating != null || s.photoUrl),
-    [spots, chatSpotDetails]
-  );
+  // 1つの回答で紹介したスポット。評価・写真・住所を足し、実在を確かめられなかったものは外す（同名は1件）
+  const getChatSpotCards = (text: string): { spot: Spot; loading: boolean }[] => {
+    const cards: { spot: Spot; loading: boolean }[] = [];
+    const seen = new Set<string>();
+    for (const spot of parseSpots(text)) {
+      if (seen.has(spot.name)) continue;
+      seen.add(spot.name);
+      const detail = chatSpotDetails[spot.name];
+      if (!detail) {
+        if (!failedSpotNames.has(spot.name)) cards.push({ spot, loading: true });
+        continue;
+      }
+      if (!detail.known && detail.rating == null && !detail.photoUrl) continue;
+      cards.push({ spot: { ...spot, ...detail, description: spot.description, category: spot.category }, loading: false });
+    }
+    return cards.slice(0, MAX_CHAT_SPOT_ROWS);
+  };
+
+  // 地図に出すのは、いちばん新しい回答のスポット。番号はカードと同じ並び
+  const lastAnswerText = [...messages].reverse().find((m) => m.role === "assistant" && parseSpots(getTextContent(m)).length > 0);
+  const chatSpotsOnMap = lastAnswerText
+    ? getChatSpotCards(getTextContent(lastAnswerText)).filter((c) => !c.loading).map((c) => c.spot)
+    : NO_SPOTS;
+
+  // 地図でスポットを開く。スマホは地図が見える大きさまで引き出しを下げる
+  const selectSpotOnMap = (spot: Spot) => {
+    if (isPhone && sheet === "full") setSheet("half");
+    setFocusedSpot(spot);
+    setFocusKey((k) => k + 1);
+  };
+
+  const ask = (text: string) => {
+    if (isLoading) return;
+    setMode("chat");
+    if (isPhone) setSheet("full");
+    setFocusedSpot(null);
+    sendMessage({ text });
+  };
+
+  const startNewChat = () => {
+    stop();
+    setMessages([]);
+    setInput("");
+    setFocusedSpot(null);
+  };
+
+  // カードの「ここへ行く」。目的地に入れて経路検索を開く
+  const setAsGoal = (spot: Spot) => {
+    setPointB(spot.name);
+    setCoordB({ lat: spot.lat, lng: spot.lng });
+    setMode("route");
+    if (isPhone) setSheet("half");
+    showToast(`目的地を${spot.name}にしました`);
+  };
+
+  const swapPoints = () => {
+    setPointA(pointB);
+    setCoordA(coordB);
+    setPointB(pointA);
+    setCoordB(coordA);
+  };
+
+  const useCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setRouteError("このブラウザでは現在地を取得できません。");
+      return;
+    }
+    setIsLocating(true);
+    setRouteError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPointA(CURRENT_LOCATION_LABEL);
+        setCoordA({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setIsLocating(false);
+      },
+      () => {
+        setRouteError("現在地を取得できませんでした。ブラウザの位置情報の設定をご確認ください。");
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+    );
+  };
 
   // 経由地スロット追加
   const addWaypointSlot = () => {
@@ -221,17 +354,50 @@ export default function Home() {
   };
 
   // スポットカードから経由地に追加（次の空きスロットへ、なければスロット作成）
-  const addWaypointFromSpot = (spot: Spot) => {
+  const addWaypointWithCoord = (value: string, coord: LatLng) => {
     setWaypoints((prev) => {
       const emptyIdx = prev.findIndex((w) => !w.coord);
       if (emptyIdx !== -1) {
-        return prev.map((w, i) =>
-          i === emptyIdx ? { value: spot.name, coord: { lat: spot.lat, lng: spot.lng } } : w
-        );
+        return prev.map((w, i) => (i === emptyIdx ? { value, coord } : w));
       }
       if (prev.length >= MAX_WAYPOINTS) return prev;
-      return [...prev, { value: spot.name, coord: { lat: spot.lat, lng: spot.lng } }];
+      return [...prev, { value, coord }];
     });
+  };
+
+  const addWaypointFromSpot = (spot: Spot) => {
+    addWaypointWithCoord(spot.name, { lat: spot.lat, lng: spot.lng });
+  };
+
+  // 経路検索タブの入力例：A/Bを埋めるだけで、検索は実行しない（座標は検索時にジオコーディング）
+  const applyExampleRoute = (a: string, b: string) => {
+    setPointA(a);
+    setCoordA(null);
+    setPointB(b);
+    setCoordB(null);
+    setRouteError(null);
+  };
+
+  const showToast = (message: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(message);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  };
+
+  // 地図のタップで選んだ地点を、出発地・目的地・経由地に設定する（座標を保持するので検索時のジオコーディングは不要）
+  const handlePickPoint = (role: PickRole, point: LatLng) => {
+    if (role === "start") {
+      setPointA(MAP_PICK_LABEL);
+      setCoordA(point);
+    } else if (role === "goal") {
+      setPointB(MAP_PICK_LABEL);
+      setCoordB(point);
+    } else {
+      addWaypointWithCoord(MAP_PICK_LABEL, point);
+    }
+    const label = role === "start" ? "出発地" : role === "goal" ? "目的地" : "経由地";
+    showToast(`${label}に設定しました`);
+    if (isPhone && sheet === "peek") setSheet("half");
   };
 
   const removeWaypoint = (index: number) => {
@@ -252,6 +418,7 @@ export default function Home() {
 
   const fetchSpotsForRoute = async (coordinates: [number, number][]) => {
     setIsSpotsLoading(true);
+    setSpotsError(false);
     try {
       const spotsRes = await fetch("/api/spots-along-route", {
         method: "POST",
@@ -261,18 +428,30 @@ export default function Home() {
       if (spotsRes.ok) {
         const spotsData = await spotsRes.json();
         if (spotsData.limited) setPlacesLimited(true);
-        setRouteSpots(
-          spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; rating?: number; reviewCount?: number; photoUrl?: string }) => ({
+        const found: Spot[] = spotsData.spots.map((s: { name: string; lat: number; lng: number; category: string; detail?: string; minutes?: number; tags?: string[]; rating?: number; reviewCount?: number; photoUrl?: string; photoAttribution?: Spot["photoAttribution"] }) => ({
             name: s.name,
             lat: s.lat,
             lng: s.lng,
             description: s.category,
+            detail: s.detail,
+            durationMinutes: s.minutes,
+            tags: s.tags,
+            known: true,
             rating: s.rating,
             reviewCount: s.reviewCount,
             photoUrl: s.photoUrl,
-          }))
-        );
+            photoAttribution: s.photoAttribution,
+          }));
+        setRouteSpots(found);
+        // 同じ場所をチャットで紹介したときも、ここで取った座標・評価・写真を使う（Placesを呼び直さない）
+        setChatSpotDetails((prev) => ({ ...prev, ...Object.fromEntries(found.map((s) => [s.name, s])) }));
+      } else {
+        setRouteSpots([]);
+        setSpotsError(true);
       }
+    } catch {
+      setRouteSpots([]);
+      setSpotsError(true);
     } finally {
       setIsSpotsLoading(false);
     }
@@ -284,10 +463,20 @@ export default function Home() {
     await fetchSpotsForRoute(allRoutes[index].coordinates);
   };
 
+  const selectMode = (next: Mode) => {
+    setMode(next);
+    if (isPhone && sheet === "peek") setSheet("half");
+  };
+
+  const handleAshFallToggle = (checked: boolean) => {
+    if (checked) setAshFallError(null);
+    setShowAshFall(checked);
+  };
+
   const handleChatSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
-    sendMessage({ text: input });
+    ask(input);
     setInput("");
   };
 
@@ -295,23 +484,26 @@ export default function Home() {
     if (!routeInfo || !pointA || !pointB) return;
     const distKm = (routeInfo.distance / 1000).toFixed(1);
     const drivingMin = Math.ceil(routeInfo.durations.driving / 60);
+    // 地図で選んだ地点は名前がないので、座標つきでAIに伝える
+    const describePoint = (label: string, coord: LatLng | null) =>
+      (label === MAP_PICK_LABEL || label === CURRENT_LOCATION_LABEL) && coord ? `${label}（緯度${coord.lat.toFixed(4)}・経度${coord.lng.toFixed(4)}）` : label;
     const resolvedWaypoints = waypoints.filter((w) => w.coord);
     const waypointStr = resolvedWaypoints.length > 0
-      ? `（経由: ${resolvedWaypoints.map((w) => w.value).join(" → ")}）`
+      ? `（経由: ${resolvedWaypoints.map((w) => describePoint(w.value, w.coord)).join("、")}）`
       : "";
     const spotLines = routeSpots
       .map((s) => {
         const ratingStr = s.rating != null
-          ? ` ★${s.rating.toFixed(1)}（口コミ${s.reviewCount?.toLocaleString()}件）`
+          ? ` ★${s.rating.toFixed(1)}（${s.reviewCount?.toLocaleString()}件）`
           : "";
-        return `・${s.name}（${s.description}${ratingStr}）`;
+        const stay = s.durationMinutes ? `・滞在の目安${s.durationMinutes}分` : "";
+        return `・${s.name}（${s.description}${stay}${ratingStr}） (${s.lat}, ${s.lng})`;
       })
       .join("\n");
     const spareLabel = spareTime === "10" ? "約10分" : spareTime === "30" ? "約30分" : spareTime === "60" ? "約1時間" : "1時間以上";
     const spareAdvice = spareTime === "10" ? "テイクアウトやちょっとした景観スポットなど、さっと寄れる場所を中心に" : spareTime === "30" ? "カフェやお土産屋、小さな名所など、短時間で楽しめる場所を中心に" : spareTime === "60" ? "飲食店でのランチや庭園、博物館など、じっくり楽しめる場所を中心に" : "本格的な観光地や体験型施設、複数スポットの周遊も含めて幅広く";
-    const prompt = `${pointA}から${pointB}まで${waypointStr}、余裕時間${spareLabel}でおすすめの寄り道を教えて！<!--ROUTE_CONTEXT${JSON.stringify({ distKm, drivingMin, spareLabel, spareAdvice, spotLines })}ROUTE_CONTEXT-->`;
-    setMode("chat");
-    sendMessage({ text: prompt });
+    const prompt = `${describePoint(pointA, coordA)}から${describePoint(pointB, coordB)}まで${waypointStr}の経路で、寄り道に使える時間は${spareLabel}です。経路沿いのおすすめのスポットを教えてください。<!--ROUTE_CONTEXT${JSON.stringify({ distKm, drivingMin, spareLabel, spareAdvice, spotLines })}ROUTE_CONTEXT-->`;
+    ask(prompt);
   };
 
   const handleRouteSubmit = async (e: FormEvent) => {
@@ -324,12 +516,12 @@ export default function Home() {
     try {
       const resolvedA = coordA ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointA)}`);
-        if (!res.ok) throw new Error(`地点A: ${await readErrorMessage(res)}`);
+        if (!res.ok) throw new UserFacingError(`出発地: ${await readErrorMessage(res)}`);
         return res.json();
       })();
       const resolvedB = coordB ?? await (async () => {
         const res = await fetch(`/api/geocode?q=${encodeURIComponent(pointB)}`);
-        if (!res.ok) throw new Error(`地点B: ${await readErrorMessage(res)}`);
+        if (!res.ok) throw new UserFacingError(`目的地: ${await readErrorMessage(res)}`);
         return res.json();
       })();
 
@@ -340,10 +532,21 @@ export default function Home() {
           .map(async (w) => {
             if (w.coord) return { ...w.coord, name: w.value };
             const res = await fetch(`/api/geocode?q=${encodeURIComponent(w.value)}`);
-            if (!res.ok) throw new Error(`経由地「${w.value}」: ${await readErrorMessage(res)}`);
+            if (!res.ok) throw new UserFacingError(`経由地「${w.value}」: ${await readErrorMessage(res)}`);
             const data = await res.json();
             return { ...data, name: w.value };
           })
+      );
+
+      // 調べた座標を状態に戻し、文字で入力した地点も地図に目印を出す（検索中に書き換えられた欄は触らない）
+      if (pointsRef.current.a === pointA) setCoordA({ lat: resolvedA.lat, lng: resolvedA.lng });
+      if (pointsRef.current.b === pointB) setCoordB({ lat: resolvedB.lat, lng: resolvedB.lng });
+      setWaypoints((prev) =>
+        prev.map((w) => {
+          if (w.coord) return w;
+          const hit = resolvedWaypoints.find((r) => r.name === w.value);
+          return hit ? { ...w, coord: { lat: hit.lat, lng: hit.lng } } : w;
+        })
       );
 
       const waypointsParam = resolvedWaypoints.length > 0
@@ -353,16 +556,17 @@ export default function Home() {
       const routeRes = await fetch(
         `/api/route?latA=${resolvedA.lat}&lngA=${resolvedA.lng}&latB=${resolvedB.lat}&lngB=${resolvedB.lng}${waypointsParam}`
       );
-      if (!routeRes.ok) throw new Error(await readErrorMessage(routeRes));
+      if (!routeRes.ok) throw new UserFacingError(await readErrorMessage(routeRes));
       const routeData = await routeRes.json();
       const routes: RouteData[] = routeData.routes;
       setAllRoutes(routes);
       setSelectedRouteIndex(0);
+      if (isPhone) setSheet("half");
 
-      // 最初のルートでスポット検索
+      // 最初の経路でスポット検索
       await fetchSpotsForRoute(routes[0].coordinates);
     } catch (err) {
-      setRouteError(err instanceof Error ? err.message : "エラーが発生しました");
+      setRouteError(err instanceof UserFacingError ? err.message : ROUTE_FALLBACK_ERROR);
     } finally {
       setIsRouteLoading(false);
     }
@@ -373,536 +577,374 @@ export default function Home() {
     .filter((w) => w.coord)
     .map((w) => ({ lat: w.coord!.lat, lng: w.coord!.lng, name: w.value }));
 
-  return (
-    <div className="flex flex-col h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 overflow-hidden">
-      <header className="relative text-white flex-shrink-0 overflow-hidden">
-        <img src="/header-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover scale-105" />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-900/80 via-blue-900/70 to-indigo-900/60 backdrop-blur-[2px]" />
-        <div className="relative z-10 flex items-center justify-between px-6 py-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-white/20 backdrop-blur-md rounded-xl flex items-center justify-center text-xl">🌋</div>
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight">かごしまAIガイド</h1>
-              <p className="text-[11px] text-white/60 tracking-widest uppercase">AI-Powered Travel Concierge</p>
+  // 結果（チャットのピン・経路）が出るまでは定番スポットを地図に出す
+  const showFeatured = (mode === "chat" ? chatSpotsOnMap.length === 0 : routeSpots.length === 0) && routeCoords === null;
+
+  const tabs: { id: Mode; label: string; icon: ReactNode }[] = [
+    { id: "chat", label: "AIに相談", icon: <ChatIcon /> },
+    { id: "route", label: "経路から探す", icon: <RouteIcon /> },
+  ];
+
+  const askedText = messages.filter((m) => m.role === "user").map((m) => cleanText(getTextContent(m)));
+  const followUps = FOLLOW_UPS.filter((f) => !askedText.some((q) => f.asked.test(q))).slice(0, MAX_FOLLOW_UPS);
+  const showFollowUps = status === "ready" && lastMessage?.role === "assistant" && !emptyReply;
+  const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id;
+
+  const modeTabs = (
+    <div className="flex shrink-0 border-b border-line bg-surface" role="tablist" aria-label="表示の切り替え">
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={mode === t.id}
+          onClick={() => selectMode(t.id)}
+          className={`-mb-px flex h-12 flex-1 items-center justify-center gap-2 border-b-2 text-sm font-bold transition-colors ${FOCUS_RING} ${
+            mode === t.id ? "border-primary text-primary" : "border-transparent text-ink-sub hover:text-ink"
+          }`}
+        >
+          {t.icon}{t.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const chatPanel = (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+        {messages.length === 0 && (
+          <HomePanel featured={FEATURED_SPOTS} onAsk={ask} onSelectSpot={selectSpotOnMap} onOpenRoute={() => selectMode("route")} />
+        )}
+        <div className="space-y-5">
+          {messages.map((msg) => {
+            const text = getTextContent(msg);
+            if (msg.role === "user") {
+              return (
+                <div key={msg.id} ref={msg.id === lastUserId ? lastQuestionRef : undefined} className="flex scroll-mt-4 justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-panel bg-primary-tint px-4 py-2.5 text-[15px] text-ink">
+                    {cleanText(text)}
+                  </div>
+                </div>
+              );
+            }
+            const cards = getChatSpotCards(text);
+            const isLatest = msg.id === lastAnswerText?.id;
+            return (
+              <div key={msg.id} className="min-w-0 text-[15px] text-ink">
+                <div className="prose-chat"><Markdown>{cleanText(text)}</Markdown></div>
+                {cards.length > 0 && (
+                  <div className="mt-4">
+                    <ul className="card-rail -mx-4 scroll-px-4 px-4 pb-1" aria-label="紹介したスポット">
+                      {cards.map(({ spot, loading }, i) => (
+                        <SpotCard
+                          key={spot.name}
+                          spot={spot}
+                          number={isLatest ? i + 1 : undefined}
+                          category={getSpotCategory(spot)}
+                          selected={focusedSpot?.name === spot.name}
+                          loading={loading}
+                          onSelect={() => selectSpotOnMap(spot)}
+                          onHover={(on) => setHoveredName(on ? spot.name : null)}
+                          action={
+                            <button type="button" onClick={() => setAsGoal(spot)} className={CARD_BUTTON}>
+                              <RouteIcon />ここへ行く
+                            </button>
+                          }
+                        />
+                      ))}
+                    </ul>
+                    <div className="mt-1.5 flex items-center justify-between gap-3">
+                      {isPhone && isLatest ? (
+                        <button type="button" onClick={() => setSheet("half")} className={CARD_BUTTON}><MapPinIcon />地図で見る</button>
+                      ) : <span />}
+                      {hasGoogleContent(cards.map((c) => c.spot)) && <GoogleMapsAttribution />}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {isLoading && lastMessage?.role !== "assistant" && (
+            <p className={`text-sm text-ink-sub ${LOADING_TEXT}`} role="status">場所を探しています</p>
+          )}
+          {(error || emptyReply) && (
+            <div className="rounded-panel border border-accent bg-surface px-4 py-3 text-sm text-accent" role="alert">
+              {CHAT_ERROR_TEXT}
             </div>
+          )}
+          {messages.length > 0 && !isLoading && !error && !emptyReply && (
+            <p className="text-xs leading-relaxed text-ink-sub">
+              回答は生成AIによるものです。営業時間や料金は公式サイトでご確認ください。{placesLimited && PLACES_LIMITED_TEXT}
+            </p>
+          )}
+          {showFollowUps && (
+            <div className="flex flex-wrap gap-2" aria-label="続けて聞く">
+              {followUps.map((f) => (
+                <button key={f.label} type="button" onClick={() => ask(f.label)} className={PILL}>{f.label}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <form onSubmit={handleChatSubmit} className="shrink-0 border-t border-line bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-center gap-2">
+          {messages.length > 0 && (
+            <button type="button" onClick={startNewChat} aria-label="新しい相談を始める" title="新しい相談を始める" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line-strong text-ink transition-colors hover:bg-ground ${FOCUS_RING}`}>
+              <NewChatIcon size={20} />
+            </button>
+          )}
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onFocus={() => { if (isPhone) setSheet("full"); }}
+            placeholder={messages.length === 0 ? "例: 天文館のランチは？" : "続けて質問する"}
+            aria-label="質問を入力"
+            enterKeyHint="send"
+            maxLength={500}
+            // 16px未満だとiPhoneで入力時に画面が拡大されるため、スマホは16pxにする
+            className={`h-11 min-w-0 flex-1 px-3.5 text-base md:text-sm ${INPUT}`}
+          />
+          {isLoading ? (
+            <button type="button" onClick={() => stop()} aria-label="回答を止める" title="回答を止める" className={`${PRIMARY_BUTTON} flex h-11 w-11 shrink-0 items-center justify-center rounded-full`}>
+              <StopIcon size={20} />
+            </button>
+          ) : (
+            <button type="submit" disabled={!input.trim()} aria-label="送信" title="送信" className={`${PRIMARY_BUTTON} flex h-11 w-11 shrink-0 items-center justify-center rounded-full`}>
+              <SendIcon size={20} />
+            </button>
+          )}
+        </div>
+      </form>
+    </>
+  );
+
+  const pointMark = (label: string, accent = false) => (
+    <span className={`mt-7 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${accent ? "bg-accent" : "bg-primary"}`} aria-hidden="true">{label}</span>
+  );
+
+  const routePanel = (
+    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4">
+      <form onSubmit={handleRouteSubmit} className="space-y-3">
+        <div className="flex items-start gap-2.5">
+          {pointMark("A")}
+          <div className="min-w-0 flex-1">
+            <LocationInput
+              label="出発地"
+              placeholder="例: 鹿児島中央駅"
+              value={pointA}
+              onChange={(v) => { setPointA(v); setCoordA(null); }}
+              onSelect={(s) => { setPointA(s.display_name.split(",")[0].trim()); setCoordA(s); }}
+            />
           </div>
-          <button
-            onClick={() => setLayoutMode((l) => (l === "pc" ? "sp" : "pc"))}
-            className="flex-shrink-0 text-xs bg-white/10 hover:bg-white/20 border border-white/20 text-white/90 px-4 py-1.5 rounded-full backdrop-blur-md transition-all hover:scale-105"
-          >
-            {layoutMode === "pc" ? "📱 スマホ表示" : "🖥 PC表示"}
+          <button type="button" onClick={useCurrentLocation} disabled={isLocating} aria-label="現在地を出発地にする" title="現在地を出発地にする" className={`mt-7 flex h-11 w-11 shrink-0 items-center justify-center rounded-ctl border border-line-strong text-primary transition-colors hover:bg-primary-tint disabled:text-ink-sub md:h-10 md:w-10 ${FOCUS_RING} ${isLocating ? LOADING_TEXT : ""}`}>
+            <LocateIcon size={20} />
           </button>
+        </div>
+
+        {waypoints.map((wp, i) => (
+          <div key={i} className="flex items-start gap-2.5">
+            {pointMark(String(i + 1))}
+            <div className="min-w-0 flex-1">
+              <LocationInput
+                label={`経由地 ${i + 1}`}
+                placeholder="スポット名や住所を入力"
+                value={wp.value}
+                onChange={(v) => updateWaypointValue(i, v)}
+                onSelect={(s) => updateWaypointCoord(i, s.display_name.split(",")[0].trim(), s)}
+              />
+            </div>
+            <button type="button" onClick={() => removeWaypoint(i)} aria-label={`経由地 ${i + 1}を削除`} title="削除" className={`mt-7 flex h-11 w-11 shrink-0 items-center justify-center rounded-ctl border border-line text-ink-sub transition-colors hover:bg-ground hover:text-accent md:h-10 md:w-10 ${FOCUS_RING}`}>
+              <CloseIcon size={20} />
+            </button>
+          </div>
+        ))}
+
+        <div className="flex items-start gap-2.5">
+          {pointMark("B", true)}
+          <div className="min-w-0 flex-1">
+            <LocationInput
+              label="目的地"
+              placeholder="例: 仙巌園"
+              value={pointB}
+              onChange={(v) => { setPointB(v); setCoordB(null); }}
+              onSelect={(s) => { setPointB(s.display_name.split(",")[0].trim()); setCoordB(s); }}
+            />
+          </div>
+          <button type="button" onClick={swapPoints} disabled={!pointA && !pointB} aria-label="出発地と目的地を入れ替える" title="出発地と目的地を入れ替える" className={`mt-7 flex h-11 w-11 shrink-0 items-center justify-center rounded-ctl border border-line-strong text-primary transition-colors hover:bg-primary-tint disabled:border-line disabled:text-line-strong md:h-10 md:w-10 ${FOCUS_RING}`}>
+            <SwapIcon size={20} />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pl-[38px] text-xs">
+          {waypoints.length < MAX_WAYPOINTS && (
+            <button type="button" onClick={addWaypointSlot} className={`min-h-9 font-medium text-primary hover:text-primary-hover ${FOCUS_RING}`}>
+              ＋ 経由地を追加
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1 text-ink-sub"><MapPinIcon />地図を押しても選べます</span>
+        </div>
+
+        <button
+          type="submit"
+          disabled={!pointA.trim() || !pointB.trim() || isRouteLoading}
+          className={`${PRIMARY_BUTTON} flex h-12 w-full items-center justify-center gap-2 rounded-ctl text-sm font-bold`}
+        >
+          <SearchIcon />
+          {isRouteLoading ? "検索しています" : "経路とスポットを探す"}
+        </button>
+        {routeError && <p className="text-sm text-accent" role="alert">{routeError}</p>}
+      </form>
+
+      {!routeInfo && !isRouteLoading && (
+        <section aria-labelledby="route-examples">
+          <h3 id="route-examples" className="mb-2 text-sm font-bold text-ink">よく使われる組み合わせ</h3>
+          <ul className="space-y-2">
+            {EXAMPLE_ROUTES.map((ex) => (
+              <li key={`${ex.a}-${ex.b}`}>
+                <button type="button" onClick={() => applyExampleRoute(ex.a, ex.b)} className={`flex min-h-11 w-full items-center gap-2 rounded-panel border border-line bg-surface px-3.5 text-left text-sm text-ink transition-colors hover:border-primary hover:bg-primary-tint ${FOCUS_RING}`}>
+                  <RouteIcon className="shrink-0 text-primary" />
+                  {ex.a}<span className="text-ink-sub">から</span>{ex.b}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {routeInfo && (
+        <>
+          <div ref={routeResultRef} className="scroll-mt-3">
+          <RouteTable routes={allRoutes} selectedIndex={selectedRouteIndex} onSelect={handleSelectRoute} />
+          </div>
+
+          {routeSpots.length > 0 && !isSpotsLoading && (
+            <section className="space-y-3 rounded-panel border border-line bg-ground p-3.5" aria-labelledby="spare-time">
+              <h3 id="spare-time" className="text-sm font-bold text-ink">寄り道に使える時間</h3>
+              <div className="flex flex-wrap gap-2" role="group" aria-labelledby="spare-time">
+                {SPARE_TIMES.map((s) => (
+                  <button key={s.value} type="button" aria-pressed={spareTime === s.value} onClick={() => setSpareTime(s.value)} className={spareTime === s.value ? PILL_ON : PILL}>{s.label}</button>
+                ))}
+              </div>
+              <button type="button" onClick={handleAskAI} disabled={isLoading} className={`${PRIMARY_BUTTON} flex h-11 w-full items-center justify-center gap-2 rounded-ctl text-sm font-bold`}>
+                <ChatIcon />AIに寄り道を選んでもらう
+              </button>
+            </section>
+          )}
+
+          <section aria-labelledby="route-spots">
+            <h3 id="route-spots" className="mb-2 text-sm font-bold text-ink">
+              沿道のスポット
+              {routeSpots.length > 0 && !isSpotsLoading && <span className="ml-2 font-normal text-ink-sub tabular-nums">{displayedSpots.length}件</span>}
+            </h3>
+            {isSpotsLoading && (
+              <div role="status" aria-label="スポットを探しています" className="space-y-2.5">
+                {[0, 1, 2].map((i) => <div key={i} className="skeleton h-[126px] rounded-panel" />)}
+              </div>
+            )}
+            {spotsError && !isSpotsLoading && <p className="text-sm text-accent" role="alert">{SPOTS_ERROR_TEXT}</p>}
+            {!spotsError && !isSpotsLoading && routeSpots.length === 0 && (
+              <p className="text-sm text-ink-sub">この経路の近くに、表示できるスポットが見つかりませんでした。</p>
+            )}
+            {placesLimited && !isSpotsLoading && <p className="mb-2 text-xs text-ink-sub">{PLACES_LIMITED_TEXT}</p>}
+
+            {routeSpots.length > 0 && !isSpotsLoading && (
+              <>
+                <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="絞り込みと並べ替え">
+                  {CATEGORIES.filter((cat) => routeSpots.some((s) => s.description === cat)).map((cat) => {
+                    const on = enabledCategories.has(cat);
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() =>
+                          setEnabledCategories((prev) => {
+                            const next = new Set(prev);
+                            if (on) next.delete(cat);
+                            else next.add(cat);
+                            return next;
+                          })
+                        }
+                        className={on ? PILL_ON : PILL}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                  <button type="button" aria-pressed={filterHighRating} onClick={() => setFilterHighRating((v) => !v)} className={filterHighRating ? PILL_ON : PILL}>★4.0以上</button>
+                  <button type="button" aria-pressed={sortBy === "rating"} onClick={() => setSortBy((s) => (s === "rating" ? "none" : "rating"))} className={sortBy === "rating" ? PILL_ON : PILL}>評価順</button>
+                  <button type="button" aria-pressed={sortBy === "reviewCount"} onClick={() => setSortBy((s) => (s === "reviewCount" ? "none" : "reviewCount"))} className={sortBy === "reviewCount" ? PILL_ON : PILL}>口コミ数順</button>
+                </div>
+                {displayedSpots.length === 0 && <p className="py-2 text-sm text-ink-sub">条件に合うスポットがありません。絞り込みを変えてください。</p>}
+                <ul className="space-y-2.5">
+                  {displayedSpots.map((spot, i) => {
+                    const alreadyAdded = waypoints.some((w) => w.coord?.lat === spot.lat && w.coord?.lng === spot.lng);
+                    const atLimit = waypoints.length >= MAX_WAYPOINTS && !waypoints.some((w) => !w.coord);
+                    return (
+                      <SpotListItem
+                        key={spot.name}
+                        spot={spot}
+                        number={i + 1}
+                        category={spot.description}
+                        selected={focusedSpot?.name === spot.name}
+                        onSelect={() => selectSpotOnMap(spot)}
+                        onHover={(on) => setHoveredName(on ? spot.name : null)}
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => { addWaypointFromSpot(spot); showToast(`${spot.name}を経由地に追加しました`); }}
+                            disabled={alreadyAdded || atLimit}
+                            title={atLimit && !alreadyAdded ? `経由地は${MAX_WAYPOINTS}件までです` : undefined}
+                            className={CARD_BUTTON}
+                          >
+                            {alreadyAdded ? "追加済み" : "経由地に追加"}
+                          </button>
+                        }
+                      />
+                    );
+                  })}
+                </ul>
+                {hasGoogleContent(displayedSpots) && <GoogleMapsAttribution />}
+              </>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+
+  const panel = mode === "chat" ? chatPanel : routePanel;
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-ground">
+      <header className="relative shrink-0 bg-ink bg-cover" style={{ backgroundImage: `url(${HEADER_IMAGE})`, backgroundPosition: "center 45%" }}>
+        {/* 文字を読みやすくするための単色のベール（グラデーション・ぼかしは使わない） */}
+        <div className="absolute inset-0 bg-ink/45" aria-hidden="true" />
+        <div className={`relative flex items-center gap-2.5 ${isPhone ? "h-[52px] px-4" : "h-16 px-6"}`}>
+          <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0 text-white" aria-hidden="true">
+            <path d="M1 17 L7.5 4 H12.5 L19 17 Z" fill="currentColor" />
+          </svg>
+          <h1 className="text-lg font-bold leading-none text-white">かごしまAIガイド</h1>
         </div>
       </header>
 
-      <div className={`flex flex-1 overflow-hidden ${layoutMode === "sp" ? "flex-col" : ""}`}>
-
-        {/* SP mode tab bar */}
-        {layoutMode === "sp" && (
-          <div className="flex-shrink-0 flex bg-white border-b border-gray-200">
-            {(["chat", "route", "map"] as const).map((tab) => {
-              const icon = tab === "chat"
-                ? <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                : tab === "route"
-                ? <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                : <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>;
-              const label = tab === "chat" ? "チャット" : tab === "route" ? "経路検索" : "地図";
-              return (
-                <button
-                  key={tab}
-                  onClick={() => { setSpView(tab); if (tab !== "map") setMode(tab); }}
-                  className={`flex-1 py-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${
-                    spView === tab ? "text-blue-600 border-b-2 border-blue-600" : "text-gray-500 hover:text-gray-700"
-                  }`}
-                >
-                  {icon}{label}
-                </button>
-              );
-            })}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!isPhone && (
+          <div className="flex min-h-0 w-[44%] min-w-[380px] max-w-[540px] shrink-0 flex-col border-r border-line bg-surface">
+            {modeTabs}
+            {panel}
           </div>
         )}
 
-        {/* Left/Top panel */}
-        <div className={`flex flex-col min-h-0 ${
-          layoutMode === "pc" ? "w-1/2 border-r border-gray-200/50" : spView !== "map" ? "flex-1" : "hidden"
-        } bg-white/70 backdrop-blur-xl`}>
-
-          {/* Mode toggle - PC only */}
-          {layoutMode === "pc" &&
-          <div className="flex-shrink-0 flex border-b border-gray-100 bg-white">
-            <button
-              onClick={() => setMode("chat")}
-              className={`flex-1 py-3 text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
-                mode === "chat"
-                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
-                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-50"
-              }`}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-              チャット
-            </button>
-            <button
-              onClick={() => setMode("route")}
-              className={`flex-1 py-3 text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
-                mode === "route"
-                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/50"
-                  : "text-gray-400 hover:text-gray-600 hover:bg-gray-50"
-              }`}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-              経路検索
-            </button>
-          </div>}
-
-          {/* Ashfall toggle */}
-          <div className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 bg-white/80 backdrop-blur-sm border-b border-gray-100">
-            <label className="flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={showAshFall}
-                onChange={(e) => setShowAshFall(e.target.checked)}
-                className="accent-red-500 w-4 h-4 rounded"
-              />
-              <span className="text-sm font-medium text-gray-600">🌋 降灰シミュレーション</span>
-            </label>
-            {ashFallLoading && (
-              <span className="text-xs text-gray-400">取得中...</span>
-            )}
-            {ashFallData && !ashFallLoading && (
-              <span className="text-xs text-gray-400 ml-auto">
-                風速 {ashFallData.windSpeed.toFixed(1)}m/s・{ashFallData.windDirection}°
-              </span>
-            )}
-            {ashFallError && (
-              <span className="text-xs text-red-400 ml-auto">{ashFallError}</span>
-            )}
-          </div>
-
-          {/* Chat mode */}
-          {mode === "chat" && (
-            <>
-              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-                {messages.length === 0 && (
-                  <div className="text-center mt-16 px-6">
-                    <p className="text-5xl mb-5">🌋</p>
-                    <p className="text-xl font-bold text-gray-700 mb-2">鹿児島の観光について質問してみましょう！</p>
-                    <p className="text-sm text-gray-400 mb-6">AIがあなたにぴったりのスポットをご案内します</p>
-                    <div className="space-y-2">
-                      {["天文館周辺でおすすめのランチは？", "桜島に行きたいんだけど、どうやって行くの？", "半日で回れる歴史スポットを教えて"].map((ex) => (
-                        <button
-                          key={ex}
-                          type="button"
-                          onClick={() => { sendMessage({ text: ex }); }}
-                          className="block w-full text-left text-sm text-gray-500 bg-white border border-gray-200 rounded-xl px-4 py-3 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 transition-all"
-                        >
-                          💡 {ex}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {messages.map((msg) => {
-                  const text = getTextContent(msg);
-                  const parsedSpots = (msg.role === "assistant" ? parseSpots(text) : []).filter((spot) => {
-                    const detail = chatSpotDetails[spot.name];
-                    return detail && (detail.rating != null || detail.photoUrl);
-                  });
-                  return (
-                    <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[85%] rounded-2xl px-5 py-3.5 whitespace-pre-wrap text-sm leading-relaxed ${
-                        msg.role === "user"
-                          ? "bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/20"
-                          : "bg-white/90 backdrop-blur-sm text-gray-700 shadow-lg shadow-gray-200/50 border border-white/80"
-                      }`}>
-                        {msg.role === "assistant" ? <div className="prose-chat"><Markdown>{cleanText(text)}</Markdown></div> : cleanText(text)}
-                        {parsedSpots.length > 0 && (
-                          <div className="mt-3 grid gap-2">
-                            {parsedSpots.slice(0, 6).map((spot, j) => (
-                              <div
-                                key={`${spot.name}-${j}`}
-                                onClick={() => { setFocusedSpot(spot); setFocusKey((k) => k + 1); if (layoutMode === "sp") setSpView("map"); }}
-                                className={`rounded-xl border bg-white px-3 py-2 shadow-sm cursor-pointer hover:shadow-md transition-all ${focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat ? "border-blue-400 ring-2 ring-blue-200" : "border-gray-100"}`}
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-base shrink-0">{getSpotEmoji(spot)}</span>
-                                      <span className="text-sm font-semibold text-gray-800 truncate">{spot.name}</span>
-                                    </div>
-                                    <div className="mt-1 flex flex-wrap gap-1.5">
-                                      <span className="text-[11px] rounded-full bg-gray-100 text-gray-600 px-2 py-0.5">{getSpotCategory(spot)}</span>
-                                      {spot.durationMinutes && (
-                                        <span className="text-[11px] rounded-full bg-amber-50 text-amber-700 px-2 py-0.5">目安{spot.durationMinutes}分</span>
-                                      )}
-                                      {spot.tags?.slice(0, 4).map((tag) => (
-                                        <span key={tag} className="text-[11px] rounded-full bg-blue-50 text-blue-700 px-2 py-0.5">{tag}</span>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {msg.role === "assistant" && (() => {
-                          const cleaned = cleanText(text);
-                          const allAvailable = [
-                            ...routeSpots.filter((s) => s.photoUrl),
-                            ...Object.values(chatSpotDetails).filter((s) => s.photoUrl),
-                          ];
-                          const seen = new Set<string>();
-                          const mentioned = allAvailable.filter((s) => {
-                            if (seen.has(s.name) || !cleaned.includes(s.name)) return false;
-                            seen.add(s.name);
-                            return true;
-                          });
-                          if (mentioned.length === 0) return null;
-                          return (
-                            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-                              {mentioned.map((s, j) => (
-                                <div
-                                  key={j}
-                                  onClick={() => { setFocusedSpot(s); setFocusKey((k) => k + 1); if (layoutMode === "sp") setSpView("map"); }}
-                                  className={`shrink-0 w-36 rounded-xl border overflow-hidden bg-white shadow-sm hover:shadow-md transition-all cursor-pointer ${focusedSpot?.name === s.name && focusedSpot?.lat === s.lat ? "border-blue-400 ring-2 ring-blue-200" : "border-gray-100"}`}
-                                >
-                                  <img src={s.photoUrl} alt={s.name} className="w-full h-24 object-cover" />
-                                  <div className="px-2 py-1.5">
-                                    <p className="text-xs font-semibold text-gray-700 truncate">{s.name}</p>
-                                    {s.rating != null && (
-                                      <p className="text-xs text-amber-600">★{s.rating.toFixed(1)} <span className="text-gray-400">({s.reviewCount?.toLocaleString()}件)</span></p>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  );
-                })}
-                {isLoading && messages[messages.length - 1]?.role !== "assistant" && (
-                  <div className="flex justify-start">
-                    <div className="bg-white rounded-2xl px-4 py-3 shadow-md border border-gray-100 text-sm text-gray-400 flex items-center gap-2">
-                      <span className="flex gap-1">
-                        <span className="w-2 h-2 bg-blue-400 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                        <span className="w-2 h-2 bg-blue-400 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                        <span className="w-2 h-2 bg-blue-400 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-                      </span>
-                      考え中...
-                    </div>
-                  </div>
-                )}
-                {error && (
-                  <div className="flex justify-start">
-                    <div className="max-w-[85%] bg-red-50 rounded-2xl px-5 py-3.5 text-sm text-red-600 border border-red-100">
-                      {CHAT_ERROR_TEXT}
-                    </div>
-                  </div>
-                )}
-                {placesLimited && (
-                  <p className="text-center text-xs text-gray-400 px-4 py-1">{PLACES_LIMITED_TEXT}</p>
-                )}
-                <div ref={messagesEndRef} />
-              </div>
-
-              <form onSubmit={handleChatSubmit} className="flex-shrink-0 border-t border-gray-100/50 p-4 bg-white/50 backdrop-blur-xl">
-                <div className="flex gap-2">
-                  <input
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder="鹿児島の観光について質問してください..."
-                    className="flex-1 rounded-full border border-gray-200 px-5 py-2.5 text-sm bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent transition-all"
-                    disabled={isLoading}
-                  />
-                  <button
-                    type="submit"
-                    disabled={isLoading || !input.trim()}
-                    className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full px-6 py-2.5 text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg transition-all"
-                  >
-                    送信
-                  </button>
-                </div>
-              </form>
-            </>
-          )}
-
-          {/* Route mode */}
-          {mode === "route" && (
-            <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-              <form onSubmit={handleRouteSubmit} className="space-y-0">
-
-                {/* 地点A */}
-                <div className="flex items-start gap-2">
-                  <div className="flex flex-col items-center pt-7 shrink-0">
-                    <div className="w-7 h-7 rounded-full bg-green-600 text-white text-xs font-bold flex items-center justify-center shadow">A</div>
-                    <div className="w-0.5 h-4 bg-gray-300 mt-1" />
-                  </div>
-                  <div className="flex-1">
-                    <LocationInput
-                      label="現在地"
-                      placeholder="例: 鹿児島中央駅"
-                      value={pointA}
-                      onChange={(v) => { setPointA(v); setCoordA(null); }}
-                      onSelect={(s) => { setPointA(s.display_name.split(",")[0].trim()); setCoordA(s); }}
-                    />
-                  </div>
-                </div>
-
-                {/* 経由地 */}
-                {waypoints.map((wp, i) => (
-                  <div key={i} className="flex items-start gap-2">
-                    <div className="flex flex-col items-center pt-7 shrink-0">
-                      <div className="w-7 h-7 rounded-full bg-violet-600 text-white text-xs font-bold flex items-center justify-center shadow">{i + 1}</div>
-                      <div className="w-0.5 h-4 bg-gray-300 mt-1" />
-                    </div>
-                    <div className="flex-1">
-                      <LocationInput
-                        label={`経由地 ${i + 1}`}
-                        placeholder="スポット名や住所を入力"
-                        value={wp.value}
-                        onChange={(v) => updateWaypointValue(i, v)}
-                        onSelect={(s) => updateWaypointCoord(i, s.display_name.split(",")[0].trim(), s)}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeWaypoint(i)}
-                      className="mt-7 text-gray-300 hover:text-red-400 transition-colors text-xl leading-none px-1 shrink-0"
-                      aria-label={`経由地${i + 1}を削除`}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-
-                {/* 経由地追加ボタン */}
-                {waypoints.length < MAX_WAYPOINTS && (
-                  <div className="flex items-start gap-2">
-                    <div className="flex flex-col items-center shrink-0" style={{ paddingTop: "2px" }}>
-                      <div className="w-0.5 h-3 bg-gray-300" />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={addWaypointSlot}
-                      className="ml-9 text-xs text-blue-500 hover:text-blue-700 flex items-center gap-1 py-1 transition-colors"
-                    >
-                      <span className="text-base leading-none">＋</span> 経由地を追加
-                      <span className="text-gray-300 ml-1">（あと{MAX_WAYPOINTS - waypoints.length}件）</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* 地点B */}
-                <div className="flex items-start gap-2 mt-1">
-                  <div className="flex flex-col items-center pt-7 shrink-0">
-                    <div className="w-7 h-7 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shadow">B</div>
-                  </div>
-                  <div className="flex-1">
-                    <LocationInput
-                      label="目的地"
-                      placeholder="例: 仙巌園"
-                      value={pointB}
-                      onChange={(v) => { setPointB(v); setCoordB(null); }}
-                      onSelect={(s) => { setPointB(s.display_name.split(",")[0].trim()); setCoordB(s); }}
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-3 space-y-2">
-                  <button
-                    type="submit"
-                    disabled={!pointA.trim() || !pointB.trim() || isRouteLoading}
-                    className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl px-4 py-3 text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg transition-all"
-                  >
-                    {isRouteLoading ? "🔄 検索中..." : "🔍 経路を検索"}
-                  </button>
-                  {routeError && <p className="text-red-500 text-sm">{routeError}</p>}
-                </div>
-              </form>
-
-              {routeInfo && (
-                <>
-                  {allRoutes.length > 1 && (
-                    <div className="flex gap-2 mb-2">
-                      {allRoutes.map((r, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => handleSelectRoute(i)}
-                          className={`flex-1 text-xs px-2 py-2 rounded-lg border transition-colors ${
-                            i === selectedRouteIndex
-                              ? "bg-blue-600 text-white border-blue-600"
-                              : "bg-white text-gray-600 border-gray-200 hover:border-blue-300"
-                          }`}
-                        >
-                          ルート{i + 1}: {(r.distance / 1000).toFixed(1)}km・{Math.ceil(r.durations.driving / 60)}分
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-4 text-sm text-blue-800 space-y-1.5 border border-blue-100/50 shadow-sm">
-                    <p className="font-medium">距離: {(routeInfo.distance / 1000).toFixed(1)} km</p>
-                    <p>🚗 車: 約 {Math.ceil(routeInfo.durations.driving / 60)} 分</p>
-                    <p>🚲 自転車: 約 {Math.ceil(routeInfo.durations.cycling / 60)} 分</p>
-                    <p>🚶 徒歩: 約 {Math.ceil(routeInfo.durations.foot / 60)} 分</p>
-                  </div>
-                  {isSpotsLoading && (
-                    <div className="text-center text-sm text-gray-400 py-2">スポットを検索中...</div>
-                  )}
-                  {placesLimited && (
-                    <p className="text-center text-xs text-gray-400 py-1">{PLACES_LIMITED_TEXT}</p>
-                  )}
-
-                  {routeSpots.length > 0 && (
-                    <div>
-                      <p className="text-sm font-medium text-gray-700 mb-2">
-                        表示するスポット
-                        <span className="ml-2 text-gray-400 font-normal">
-                          ({displayedSpots.length}/{routeSpots.length}件)
-                        </span>
-                      </p>
-
-                      <div className="flex flex-wrap gap-2">
-                        {CATEGORIES.filter((cat) => routeSpots.some((s) => s.description === cat)).map((cat) => (
-                          <label key={cat} className="flex items-center gap-1.5 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={enabledCategories.has(cat)}
-                              onChange={(e) => {
-                                setEnabledCategories((prev) => {
-                                  const next = new Set(prev);
-                                  e.target.checked ? next.add(cat) : next.delete(cat);
-                                  return next;
-                                });
-                              }}
-                              className="accent-blue-600"
-                            />
-                            <span className="text-sm text-gray-700">{CATEGORY_EMOJI[cat]} {cat}</span>
-                          </label>
-                        ))}
-                      </div>
-
-                      <div className="mt-3 space-y-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs text-gray-500 shrink-0">並び替え:</span>
-                          {(["none", "rating", "reviewCount"] as SortBy[]).map((s) => (
-                            <button
-                              key={s}
-                              onClick={() => setSortBy(s)}
-                              className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
-                                sortBy === s
-                                  ? "bg-blue-600 text-white border-blue-600"
-                                  : "text-gray-600 border-gray-300 hover:border-blue-400"
-                              }`}
-                            >
-                              {s === "none" ? "デフォルト" : s === "rating" ? "評価順" : "口コミ数順"}
-                            </button>
-                          ))}
-                        </div>
-                        <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={filterHighRating}
-                            onChange={(e) => setFilterHighRating(e.target.checked)}
-                            className="accent-blue-600"
-                          />
-                          <span className="text-xs text-gray-700">★4.0以上のみ表示</span>
-                        </label>
-                      </div>
-
-                      <div className="mt-3 space-y-2">
-                        <label className="block text-sm font-medium text-gray-700">
-                          ⏱ 寄り道に使える余裕時間
-                        </label>
-                        <select
-                          value={spareTime}
-                          onChange={(e) => setSpareTime(e.target.value)}
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        >
-                          <option value="10">約10分（さっと寄れる場所）</option>
-                          <option value="30">約30分（カフェ・お土産屋など）</option>
-                          <option value="60">約1時間（ランチ・観光地など）</option>
-                          <option value="over60">1時間以上（じっくり観光）</option>
-                        </select>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleAskAI}
-                        className="mt-3 w-full bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-xl px-4 py-3 text-sm font-semibold hover:from-orange-600 hover:to-amber-600 shadow-md hover:shadow-lg transition-all hover:scale-[1.01]"
-                      >
-                        ✨ AIにこの経路のおすすめを聞く
-                      </button>
-
-                      {/* スポット一覧 */}
-                      <div className="mt-3 space-y-2">
-                        {displayedSpots.map((spot, i) => {
-                          const alreadyAdded = waypoints.some((w) => w.coord?.lat === spot.lat && w.coord?.lng === spot.lng);
-                          const atLimit = waypoints.length >= MAX_WAYPOINTS && !waypoints.some((w) => !w.coord);
-                          return (
-                            <div key={`${spot.name}-${i}`} onClick={() => { setFocusedSpot(spot); setFocusKey((k) => k + 1); if (layoutMode === "sp") setSpView("map"); }} className={`bg-white rounded-xl border shadow-sm hover:shadow-md flex overflow-hidden transition-all cursor-pointer ${focusedSpot?.name === spot.name && focusedSpot?.lat === spot.lat ? "border-blue-400 ring-2 ring-blue-200" : "border-gray-100 hover:border-gray-200"}`}>
-                              {spot.photoUrl && (
-                                <img src={spot.photoUrl} alt={spot.name} className="w-20 h-20 object-cover shrink-0" />
-                              )}
-                              <div className="flex-1 px-3 py-2 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="text-base shrink-0">
-                                      {CATEGORY_EMOJI[spot.description as Category] ?? "📍"}
-                                    </span>
-                                    <span className="text-sm font-medium text-gray-800 truncate">{spot.name}</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); addWaypointFromSpot(spot); }}
-                                    disabled={alreadyAdded || atLimit}
-                                    className={`shrink-0 text-xs px-2 py-0.5 rounded-full border transition-colors ${
-                                      alreadyAdded
-                                        ? "bg-violet-50 text-violet-600 border-violet-300 cursor-default"
-                                        : atLimit
-                                        ? "text-gray-300 border-gray-200 cursor-not-allowed"
-                                        : "text-violet-600 border-violet-300 hover:bg-violet-50"
-                                    }`}
-                                  >
-                                    {alreadyAdded ? "✓ 経由済み" : "＋ 経由"}
-                                  </button>
-                                </div>
-                                <div className="mt-0.5 flex items-center gap-2">
-                                  <span className="text-xs text-gray-400">{spot.description}</span>
-                                  {spot.rating != null ? (
-                                    <span className="text-xs text-amber-600">
-                                      {renderStars(spot.rating)} {spot.rating.toFixed(1)}
-                                      <span className="text-gray-400 ml-1">({spot.reviewCount?.toLocaleString()}件)</span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-xs text-gray-300">評価なし</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {!routeInfo && !isRouteLoading && (
-                <div className="text-center text-gray-400 text-sm">
-                  <p>現在地と目的地を入力すると、</p>
-                  <p>経路上のおすすめスポットを表示します。</p>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Map */}
-        <div className={`min-h-0 ${layoutMode === "pc" ? "w-1/2" : spView === "map" ? "flex-1 w-full" : "hidden"}`}>
+        {/* 地図。スマホでは、引き出しに隠れない部分だけの大きさにする（全開のときは半分の大きさのまま） */}
+        <div
+          className={isPhone ? "absolute inset-x-0 top-0 isolate" : "relative isolate min-h-0 flex-1"}
+          style={isPhone ? { height: `calc(100% - ${SHEET_HEIGHT[sheet === "full" ? "half" : sheet]})` } : undefined}
+        >
           <Map
-            spots={mode === "route" ? displayedSpots : enrichedChatSpots}
-            route={routeCoords}
+            spots={mode === "route" ? displayedSpots : chatSpotsOnMap}
+            route={mode === "route" ? routeCoords : null}
             altRoutes={mode === "route" && allRoutes.length > 1 ? allRoutes
               .filter((_, i) => i !== selectedRouteIndex)
               .map((r) => ({ coordinates: r.coordinates, label: `${Math.ceil(r.durations.driving / 60)}分` }))
@@ -912,14 +954,56 @@ export default function Home() {
               const others = allRoutes.map((_, j) => j).filter((j) => j !== selectedRouteIndex);
               handleSelectRoute(others[i]);
             }}
-            start={coordA}
-            goal={coordB}
+            start={mode === "route" ? coordA : null}
+            goal={mode === "route" ? coordB : null}
+            startName={pointA}
+            goalName={pointB}
             waypointMarkers={mode === "route" ? waypointMarkers : undefined}
             ashFall={showAshFall ? ashFallData : null}
             focusedSpot={focusedSpot}
+            hoveredName={hoveredName}
             focusKey={focusKey}
+            compact={isPhone}
+            featuredSpots={showFeatured ? FEATURED_SPOTS : undefined}
+            onPickPoint={mode === "route" ? handlePickPoint : undefined}
+            canAddWaypoint={waypoints.length < MAX_WAYPOINTS || waypoints.some((w) => !w.coord)}
           />
+
+          {/* 降灰シミュレーション（地図上のコントロール） */}
+          <label
+            title="桜島の灰が降りそうな範囲を、風向きから地図に表示します"
+            className="absolute right-3 top-3 z-10 flex max-w-[210px] cursor-pointer select-none items-start gap-2 rounded-panel border border-line bg-surface px-3 py-2 shadow-float"
+          >
+            <input
+              type="checkbox"
+              checked={showAshFall}
+              onChange={(e) => handleAshFallToggle(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+            />
+            <span className="min-w-0">
+              <span className="block text-xs font-bold text-ink">桜島の降灰予測</span>
+              {ashFallLoading && <span className={`block text-xs text-ink-sub ${LOADING_TEXT}`} role="status">取得しています</span>}
+              {ashFallData && showAshFall && (
+                <span className="block text-xs text-ink-sub tabular-nums">
+                  風速 {ashFallData.windSpeed.toFixed(1)}m/s・{ashFallData.windDirection}°
+                </span>
+              )}
+              {ashFallError && <span className="block text-xs text-accent">{ashFallError}</span>}
+            </span>
+          </label>
         </div>
+
+        {isPhone && (
+          <BottomSheet size={sheet} onSizeChange={setSheet} header={modeTabs}>
+            {panel}
+          </BottomSheet>
+        )}
+
+        {toast && (
+          <div role="status" className="absolute left-1/2 top-3 z-30 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-panel bg-ink px-4 py-2 text-sm text-white shadow-overlay">
+            {toast}
+          </div>
+        )}
       </div>
     </div>
   );
