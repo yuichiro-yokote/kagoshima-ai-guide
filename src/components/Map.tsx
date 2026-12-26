@@ -249,8 +249,8 @@ function mapSize(map: google.maps.Map) {
   return { w: div.clientWidth, h: div.clientHeight };
 }
 
-// 点がすべて入る（四方にpaddingを残す）ズームの整数値と中心に合わせる。maxZoomで寄りすぎを防ぐ
-function fitView(map: google.maps.Map, points: LatLng[], padding: number, maxZoom = 18) {
+// 点がすべて入る（四方にpaddingを残す。上だけ広く取るときは padTop）ズームの整数値と中心に合わせる。maxZoomで寄りすぎを防ぐ
+function fitView(map: google.maps.Map, points: LatLng[], padding: number, maxZoom = 18, padTop = padding) {
   const { w, h } = mapSize(map);
   const px = points.map((p) => worldPoint(p.lat, p.lng, 0));
   const xs = px.map((p) => p.x);
@@ -260,11 +260,13 @@ function fitView(map: google.maps.Map, points: LatLng[], padding: number, maxZoo
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
   const availW = Math.max(w - padding * 2, 1);
-  const availH = Math.max(h - padding * 2, 1);
+  const availH = Math.max(h - padding - padTop, 1);
   const zx = maxX > minX ? Math.log2(availW / (maxX - minX)) : Infinity;
   const zy = maxY > minY ? Math.log2(availH / (maxY - minY)) : Infinity;
   const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, Math.floor(Math.min(zx, zy))));
-  const center = unprojectWorld((minX + maxX) / 2, (minY + maxY) / 2, 0);
+  // 上を広く空けるぶん、中心を北へずらす
+  const shiftY = (padTop - padding) / 2 / 2 ** zoom;
+  const center = unprojectWorld((minX + maxX) / 2, (minY + maxY) / 2 - shiftY, 0);
   map.moveCamera({ center, zoom });
 }
 
@@ -349,14 +351,14 @@ function FitBounds({
   // 経路が変わったときだけ経路全体に合わせる（地点を選び直しても地図を勝手に動かさない）
   useEffect(() => {
     if (!route || route.length === 0) return;
-    fit(() => fitView(map, toPath(route), 50));
+    fit(() => fitView(map, toPath(route), 50, 18, ROUTE_PAD_TOP));
   }, [route, map, fit]);
 
   // 出発地・目的地が揃ったら両方が入る範囲に
   useEffect(() => {
     if (routeRef.current && routeRef.current.length > 0) return;
     if (!start || !goal) return;
-    fit(() => fitView(map, [start, goal], 80));
+    fit(() => fitView(map, [start, goal], 80, 18, ROUTE_PAD_TOP));
   }, [start, goal, map, fit]);
 
   // それ以外はスポット（無ければ初期表示の定番スポット）に合わせる
@@ -640,6 +642,11 @@ type PopupTarget =
   | { kind: "ash"; at: LatLng }
   | { kind: "pick"; point: LatLng };
 
+// 経路・地点に合わせるときの上の余白。右上の降灰カードと、点の上に伸びるA/Bの目印のぶん
+const ROUTE_PAD_TOP = 125;
+// 出発地・目的地・経由地の目印は、スポットのピンより前に出す（選択中のスポットは1000）
+const POINT_Z = 900;
+
 const NO_SPOTS: Spot[] = [];
 
 type SceneProps = {
@@ -873,17 +880,17 @@ function SceneInner({
       )}
 
       {start && (
-        <AdvancedMarker position={start} onClick={() => setPopup({ kind: "start" })}>
+        <AdvancedMarker position={start} zIndex={POINT_Z} onClick={() => setPopup({ kind: "start" })}>
           <TeardropBody label="A" color={COLOR.primary} />
         </AdvancedMarker>
       )}
       {waypointMarkers && waypointMarkers.map((wp, i) => (
-        <AdvancedMarker key={`wp-${i}`} position={wp} onClick={() => setPopup({ kind: "waypoint", index: i })}>
+        <AdvancedMarker key={`wp-${i}`} position={wp} zIndex={POINT_Z} onClick={() => setPopup({ kind: "waypoint", index: i })}>
           <TeardropBody label={String(i + 1)} color={COLOR.primary} />
         </AdvancedMarker>
       ))}
       {goal && (
-        <AdvancedMarker position={goal} onClick={() => setPopup({ kind: "goal" })}>
+        <AdvancedMarker position={goal} zIndex={POINT_Z} onClick={() => setPopup({ kind: "goal" })}>
           <TeardropBody label="B" color={COLOR.accent} />
         </AdvancedMarker>
       )}
