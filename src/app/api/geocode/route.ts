@@ -1,3 +1,5 @@
+import { findLocalPlace, searchLocalPlaces, type LocalPlace } from "@/lib/localPlaces";
+
 // 鹿児島市周辺のバウンディングボックス（西,南,東,北）
 const KAGOSHIMA_BBOX = "129.8,31.0,131.5,32.5";
 // 鹿児島市中心座標（location bias用）
@@ -22,6 +24,13 @@ function buildDisplayName(props: PhotonFeature["properties"]): string {
   return parts.join(", ");
 }
 
+// 候補の一覧に出す手元のデータの件数の上限（残りは外部の検索結果にゆずる）
+const MAX_LOCAL_SUGGESTIONS = 3;
+
+type GeocodeResult = { lat: number; lng: number; display_name: string };
+
+const fromLocal = (p: LocalPlace): GeocodeResult => ({ lat: p.lat, lng: p.lng, display_name: p.name });
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q");
@@ -35,6 +44,13 @@ export async function GET(req: Request) {
 
   const parsedLimit = parseInt(searchParams.get("limit") ?? "1", 10);
   const limit = Number.isNaN(parsedLimit) ? 1 : Math.min(Math.max(parsedLimit, 1), 5);
+
+  // 1件だけ求める検索（経路検索の実行時）は、手元のデータに同じ名前があればそれで決める
+  if (limit === 1) {
+    const exact = findLocalPlace(q);
+    if (exact) return Response.json(fromLocal(exact));
+  }
+  const local = searchLocalPlaces(q, limit).map(fromLocal);
 
   // Photon API: prefix検索対応、鹿児島エリアにlocation biasをかける
   const url = new URL("https://photon.komoot.io/api/");
@@ -62,7 +78,10 @@ export async function GET(req: Request) {
     console.error("[geocode] Photon failed:", e instanceof Error ? e.message : "unknown error");
   }
 
-  // Photonで見つからなければNominatimにフォールバック
+  // Photonで見つからず、手元のデータにもなければNominatimにフォールバック
+  if (!features.length && local.length > 0) {
+    return Response.json(limit === 1 ? local[0] : local);
+  }
   if (!features.length) {
     const nomUrl = new URL("https://nominatim.openstreetmap.org/search");
     nomUrl.searchParams.set("q", `鹿児島 ${q}`);
@@ -99,12 +118,17 @@ export async function GET(req: Request) {
     return Response.json({ error: "場所が見つかりませんでした。別の名前や住所でお試しください。" }, { status: 404 });
   }
 
-  const results = features.map((f) => ({
+  const remote: GeocodeResult[] = features.map((f) => ({
     lat: f.geometry.coordinates[1],
     lng: f.geometry.coordinates[0],
     display_name: buildDisplayName(f.properties),
   }));
 
-  if (limit === 1) return Response.json(results[0]);
-  return Response.json(results);
+  if (limit === 1) return Response.json(remote[0]);
+
+  // 候補の一覧は手元のデータを先に並べ、同じ名前の外部の結果は省く
+  const head = local.slice(0, MAX_LOCAL_SUGGESTIONS);
+  const names = new Set(head.map((r) => r.display_name));
+  const rest = remote.filter((r) => !names.has(r.display_name.split(",")[0].trim()));
+  return Response.json([...head, ...rest].slice(0, limit));
 }

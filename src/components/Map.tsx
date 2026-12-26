@@ -546,13 +546,12 @@ function SpotPopup({ spot }: { spot: Spot }) {
   const category = spotCategory(spot);
   return (
     <div style={{ fontSize: 13, lineHeight: 1.5, color: COLOR.ink, minWidth: 150 }}>
-      <strong>{spot.name}</strong>
       {category && (
-        <span style={{ marginLeft: "6px", fontSize: "12px", color: COLOR.inkSub }}>
+        <span style={{ fontSize: "12px", color: COLOR.inkSub }}>
           {category}
         </span>
       )}
-      {spot.description && !KNOWN_CATEGORIES.has(spot.description) && <><br />{spot.description}</>}
+      {spot.description && !KNOWN_CATEGORIES.has(spot.description) && <div>{spot.description}</div>}
       {(spot.durationMinutes || spot.tags?.length) && (
         <div style={{ marginTop: "6px", display: "flex", gap: "4px", flexWrap: "wrap" }}>
           {spot.durationMinutes && (
@@ -600,8 +599,6 @@ function SpotPopup({ spot }: { spot: Spot }) {
 function AshFallPopup({ ashFall }: { ashFall: AshFallData }) {
   return (
     <div style={{ fontSize: "12px", lineHeight: "1.6", color: COLOR.ink }}>
-      <strong>桜島 降灰シミュレーション</strong>
-      <br />
       風向き: {ashFall.windDirection}°、降灰方向: {ashFall.ashFallDirection}°
       <br />
       風速: {ashFall.windSpeed.toFixed(1)} m/s
@@ -653,6 +650,8 @@ type SceneProps = {
   onSelectRoute?: (index: number) => void;
   start?: LatLng | null;
   goal?: LatLng | null;
+  startName?: string;
+  goalName?: string;
   waypointMarkers?: (LatLng & { name: string })[];
   ashFall?: AshFallData | null;
   focusedSpot?: Spot | null;
@@ -680,6 +679,8 @@ function SceneInner({
   onSelectRoute,
   start,
   goal,
+  startName,
+  goalName,
   waypointMarkers,
   ashFall,
   focusedSpot,
@@ -777,12 +778,12 @@ function SceneInner({
   };
 
   // 開いている吹き出しの位置・内容
-  let popupView: { position: LatLng; offset: [number, number]; body: ReactNode; autoPan?: boolean } | null = null;
+  let popupView: { position: LatLng; offset: [number, number]; header: string; body?: ReactNode; autoPan?: boolean } | null = null;
   if (popup) {
     switch (popup.kind) {
       case "spot": {
         const s = spots.find((x) => x.name === popup.name);
-        if (s) popupView = { position: s, offset: POPUP_OFFSET.circle, body: <SpotPopup spot={s} /> };
+        if (s) popupView = { position: s, offset: POPUP_OFFSET.circle, header: s.name, body: <SpotPopup spot={s} /> };
         break;
       }
       case "featured": {
@@ -791,21 +792,17 @@ function SceneInner({
           popupView = {
             position: s,
             offset: POPUP_OFFSET.featured,
-            body: (
-              <div style={{ fontSize: 13, color: COLOR.ink }}>
-                <strong>{s.name}</strong>
-                {s.description && <><br /><span style={{ fontSize: "12px" }}>{s.description}</span></>}
-              </div>
-            ),
+            header: s.name,
+            body: s.description ? <div style={{ fontSize: 12, color: COLOR.ink }}>{s.description}</div> : undefined,
           };
         }
         break;
       }
       case "start":
-        if (start) popupView = { position: start, offset: POPUP_OFFSET.teardrop, body: <div style={{ fontSize: 13, color: COLOR.ink }}>出発地</div> };
+        if (start) popupView = { position: start, offset: POPUP_OFFSET.teardrop, header: "出発地", body: pointName(startName) };
         break;
       case "goal":
-        if (goal) popupView = { position: goal, offset: POPUP_OFFSET.teardrop, body: <div style={{ fontSize: 13, color: COLOR.ink }}>目的地</div> };
+        if (goal) popupView = { position: goal, offset: POPUP_OFFSET.teardrop, header: "目的地", body: pointName(goalName) };
         break;
       case "waypoint": {
         const wp = waypointMarkers?.[popup.index];
@@ -813,16 +810,17 @@ function SceneInner({
           popupView = {
             position: wp,
             offset: POPUP_OFFSET.teardrop,
-            body: <div style={{ fontSize: 13, color: COLOR.ink }}>経由地 {popup.index + 1}: {wp.name}</div>,
+            header: `経由地 ${popup.index + 1}`,
+            body: pointName(wp.name),
           };
         }
         break;
       }
       case "sakurajima":
-        if (ashFall) popupView = { position: { lat: SAKURAJIMA[0], lng: SAKURAJIMA[1] }, offset: POPUP_OFFSET.circle, body: <div style={{ fontSize: 13, color: COLOR.ink }}>桜島</div> };
+        if (ashFall) popupView = { position: { lat: SAKURAJIMA[0], lng: SAKURAJIMA[1] }, offset: POPUP_OFFSET.circle, header: "桜島" };
         break;
       case "ash":
-        if (ashFall) popupView = { position: popup.at, offset: POPUP_OFFSET.none, body: <AshFallPopup ashFall={ashFall} /> };
+        if (ashFall) popupView = { position: popup.at, offset: POPUP_OFFSET.none, header: "桜島 降灰シミュレーション", body: <AshFallPopup ashFall={ashFall} /> };
         break;
       case "pick":
         if (onPickPoint) {
@@ -831,9 +829,9 @@ function SceneInner({
             position: point,
             offset: POPUP_OFFSET.none,
             autoPan: false,
+            header: "この地点を設定",
             body: (
               <div style={{ minWidth: "150px", color: COLOR.ink }}>
-                <div style={{ fontSize: "11px", color: COLOR.inkSub, marginBottom: "2px" }}>この地点を設定</div>
                 <button type="button" style={PICK_BUTTON} onClick={() => choose("start", point)}>出発地にする</button>
                 <button type="button" style={PICK_BUTTON} onClick={() => choose("goal", point)}>目的地にする</button>
                 {canAddWaypoint && (
@@ -964,6 +962,8 @@ function SceneInner({
           position={popupView.position}
           pixelOffset={popupView.offset}
           maxWidth={280}
+          // 見出しを閉じるボタンと同じ行に置き、上の空白をなくす
+          headerContent={<strong style={{ fontSize: 13, color: COLOR.ink }}>{popupView.header}</strong>}
           disableAutoPan={popupView.autoPan === false}
           onCloseClick={() => setPopup(null)}
         >
@@ -974,6 +974,10 @@ function SceneInner({
       <FitBounds map={map} spots={spots} featured={featured} route={route ?? null} start={start ?? null} goal={goal ?? null} />
     </>
   );
+}
+
+function pointName(name?: string): ReactNode {
+  return name ? <div style={{ fontSize: 12, color: COLOR.ink }}>{name}</div> : undefined;
 }
 
 function MapUnavailable() {

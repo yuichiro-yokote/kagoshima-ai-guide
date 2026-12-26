@@ -144,6 +144,11 @@ export default function Home() {
   const [pointB, setPointB] = useState("");
   const [coordA, setCoordA] = useState<LatLng | null>(null);
   const [coordB, setCoordB] = useState<LatLng | null>(null);
+  // 検索中に入力欄が書き換えられたかを確かめるための、最新の入力値
+  const pointsRef = useRef({ a: "", b: "" });
+  useEffect(() => {
+    pointsRef.current = { a: pointA, b: pointB };
+  }, [pointA, pointB]);
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
   type RouteData = {
     coordinates: [number, number][];
@@ -174,6 +179,10 @@ export default function Home() {
   const [focusKey, setFocusKey] = useState(0);
 
   const isLoading = status === "streaming" || status === "submitted";
+
+  // AIが回答を返さずに終わったとき（空の返答）も、何も出ないままにしない
+  const lastMessage = messages[messages.length - 1];
+  const emptyReply = status === "ready" && lastMessage?.role === "assistant" && !cleanText(getTextContent(lastMessage));
 
   const spots = useMemo(() => {
     const allSpots: Spot[] = [];
@@ -475,6 +484,17 @@ export default function Home() {
           })
       );
 
+      // 調べた座標を状態に戻し、文字で入力した地点も地図に目印を出す（検索中に書き換えられた欄は触らない）
+      if (pointsRef.current.a === pointA) setCoordA({ lat: resolvedA.lat, lng: resolvedA.lng });
+      if (pointsRef.current.b === pointB) setCoordB({ lat: resolvedB.lat, lng: resolvedB.lng });
+      setWaypoints((prev) =>
+        prev.map((w) => {
+          if (w.coord) return w;
+          const hit = resolvedWaypoints.find((r) => r.name === w.value);
+          return hit ? { ...w, coord: { lat: hit.lat, lng: hit.lng } } : w;
+        })
+      );
+
       const waypointsParam = resolvedWaypoints.length > 0
         ? `&waypoints=${encodeURIComponent(JSON.stringify(resolvedWaypoints.map((w) => ({ lat: w.lat, lng: w.lng }))))}`
         : "";
@@ -658,7 +678,7 @@ export default function Home() {
                 {isLoading && messages[messages.length - 1]?.role !== "assistant" && (
                   <p className={`text-sm text-ink-sub ${LOADING_TEXT}`} role="status">回答を作成しています</p>
                 )}
-                {error && (
+                {(error || emptyReply) && (
                   <div className="rounded-panel border border-accent bg-surface px-4 py-3 text-sm text-accent">
                     {CHAT_ERROR_TEXT}
                   </div>
@@ -991,6 +1011,8 @@ export default function Home() {
             }}
             start={coordA}
             goal={coordB}
+            startName={pointA}
+            goalName={pointB}
             waypointMarkers={mode === "route" ? waypointMarkers : undefined}
             ashFall={showAshFall ? ashFallData : null}
             focusedSpot={focusedSpot}

@@ -3,6 +3,7 @@ import { anthropic } from "@ai-sdk/anthropic";
 import type { ModelMessage } from "ai";
 import spotsData from "@/data/kagoshima_spots.json";
 import restaurantsData from "@/data/kagoshima_restaurants.json";
+import { findLocalPlace } from "@/lib/localPlaces";
 
 type SpotEntry = {
   name: string;
@@ -223,6 +224,8 @@ function extractAreaQuery(text: string): string | null {
 }
 
 async function geocodeArea(query: string): Promise<{ lat: number; lng: number } | null> {
+  const local = findLocalPlace(query);
+  if (local) return { lat: local.lat, lng: local.lng };
   try {
     const url = new URL("https://photon.komoot.io/api/");
     url.searchParams.set("q", query);
@@ -432,7 +435,8 @@ function toCoreMessages(messages: IncomingMessage[]): ModelMessage[] {
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 3000;
 const MAX_TOTAL_CHARS = 20000;
-const MAX_OUTPUT_TOKENS = 2500;
+// 回答の前の思考もこの上限に含まれる
+const MAX_OUTPUT_TOKENS = 4000;
 const CHAT_ERROR_MESSAGE =
   "AIチャットが混み合っているか、利用上限に達しています。時間をおいて、もう一度お試しください。";
 
@@ -502,13 +506,16 @@ export async function POST(req: Request) {
   const userText = lastUserText ? getMessageText(lastUserText) : "";
 
   const result = streamText({
-    model: anthropic("claude-haiku-4-5-20251001"),
+    model: anthropic("claude-haiku-5-5"),
     system: await buildSystemPrompt(userText),
     messages: toCoreMessages(messages),
     maxOutputTokens: MAX_OUTPUT_TOKENS,
+    // 観光案内の受け答えなので、考える量を抑えて返事の速さを優先する
+    providerOptions: { anthropic: { effort: "low" } },
   });
 
   return result.toUIMessageStreamResponse({
+    sendReasoning: false,
     // 残高不足・レート制限などはまとめて画面向けの文言にする（詳細はサーバーのログにだけ残す）
     onError: (error) => {
       const e = error as { name?: string; statusCode?: number; message?: string };
