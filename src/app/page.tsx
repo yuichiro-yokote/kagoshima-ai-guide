@@ -80,7 +80,7 @@ const MAX_WAYPOINTS = 3;
 const MAX_CHAT_SPOT_ROWS = 6;
 
 const CHAT_ERROR_TEXT = "AIチャットが混み合っているか、利用上限に達しています。時間をおいて、もう一度お試しください。";
-const PLACES_LIMITED_TEXT = "評価と写真は、本日の取得上限に達したため表示していません。";
+const PLACES_LIMITED_TEXT = "Googleの評価と写真は、本日の取得上限に達したため表示していません。";
 
 const ASHFALL_ERROR_TEXT = "降灰データを取得できませんでした。時間をおいて、もう一度お試しください。";
 const ROUTE_FALLBACK_ERROR = "経路を検索できませんでした。時間をおいて、もう一度お試しください。";

@@ -110,7 +110,8 @@ const inArea = (label: string, words: string[], areas: string[]): Place => ({
   label, words, match: (i) => areas.includes(i.area) || areas.includes(i.region),
 });
 
-const onSakurajima = (i: Item) => i.lat > 31.53 && i.lat < 31.64 && i.lng > 130.585 && i.lng < 130.73;
+// 桜島の範囲。海を挟んだ北西の吉野（吉野公園・寺山公園）は含めない
+const onSakurajima = (i: Item) => i.lat > 31.53 && i.lat < 31.63 && i.lng > 130.585 && i.lng < 130.73;
 const inCity = (i: Item) => i.region === "鹿児島市中心部" || i.region === "鹿児島市郊外・桜島";
 
 const PLACES: Place[] = [

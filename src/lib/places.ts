@@ -1,4 +1,5 @@
 import { buildPhoto, type PhotoAttribution } from "@/lib/placesPhoto";
+import { normalizePlaceName } from "@/lib/placeName";
 
 // Google Places（旧API）から、名前と位置で1件を探して評価と写真を取る
 
@@ -17,23 +18,12 @@ export type PlaceInfo = {
 const LIMIT_STATUSES = new Set(["OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT"]);
 const SEARCH_RADIUS_M = 400;
 
-function normalize(name: string): string {
-  return name
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[（(].*?[)）]/g, "")
-    .replace(/[\s・･「」『』“”"'’,、。&＆-]/g, "")
-    .replace(/國/g, "国")
-    .replace(/厳/g, "巌")
-    .replace(/^(名勝|史跡|国民宿舎|道の駅|鹿児島市|鹿児島県)/, "");
-}
-
 const pairs = (s: string) => new Set(Array.from({ length: Math.max(s.length - 1, 0) }, (_, i) => s.slice(i, i + 2)));
 
 // 同じ場所の名前とみなせるか。近くの別の施設の評価や写真を付けないために使う
 export function isSamePlaceName(a: string, b: string): boolean {
-  const x = normalize(a);
-  const y = normalize(b);
+  const x = normalizePlaceName(a);
+  const y = normalizePlaceName(b);
   if (!x || !y) return false;
   if (x.includes(y) || y.includes(x)) return Math.min(x.length, y.length) >= 2;
   const p = pairs(x);

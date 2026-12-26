@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Spot } from "@/components/Map";
-import { MapPinIcon } from "@/components/Icons";
+import { MapPinIcon, UtensilsIcon, MountainIcon, BagIcon } from "@/components/Icons";
 import { FOCUS_RING } from "@/components/ui";
 import { categoryColor } from "@/lib/category";
 import { localPhoto } from "@/lib/localPhotos";
@@ -10,6 +10,8 @@ export function googleMapsUrl(spot: Spot): string {
   const query = [spot.name, spot.address].filter(Boolean).join(" ") || `${spot.lat},${spot.lng}`;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
+
+const CATEGORY_ICON: Record<string, typeof MapPinIcon> = { 飲食: UtensilsIcon, 展望: MountainIcon, 買い物: BagIcon };
 
 type Props = {
   spot: Spot;
@@ -23,14 +25,20 @@ type Props = {
   action?: ReactNode;
 };
 
-function Photo({ spot, className }: { spot: Spot; className: string }) {
-  const src = spot.photoUrl ?? localPhoto(spot.name)?.src;
+// 手元の写真があればそれを使い、なければGoogleの写真を出す（Googleの1日の取得回数を減らす）
+function Photo({ spot, category, className }: { spot: Spot; category: string; className: string }) {
+  const src = localPhoto(spot.name)?.src ?? spot.photoUrl;
+  const CategoryIcon = CATEGORY_ICON[category] ?? MapPinIcon;
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt="" loading="lazy" className={`${className} bg-ground object-cover`} />
   ) : (
-    <div className={`${className} flex items-center justify-center bg-ground text-line-strong`} aria-hidden="true">
-      <MapPinIcon size={20} />
+    <div
+      className={`${className} flex items-center justify-center`}
+      style={{ background: `color-mix(in srgb, ${categoryColor(category)} 12%, white)`, color: categoryColor(category) }}
+      aria-hidden="true"
+    >
+      <CategoryIcon size={32} />
     </div>
   );
 }
@@ -68,9 +76,9 @@ export function formatMinutes(min: number): string {
 }
 
 function Credit({ spot }: { spot: Spot }) {
-  if (spot.photoUrl) return spot.photoAttribution ? <PhotoCredit {...spot.photoAttribution} /> : null;
   const local = localPhoto(spot.name);
-  return local ? <PhotoCredit name={`${local.author} / ${local.license}`} uri={local.page} /> : null;
+  if (local) return <PhotoCredit name={`${local.author} / ${local.license}`} uri={local.page} />;
+  return spot.photoUrl && spot.photoAttribution ? <PhotoCredit {...spot.photoAttribution} /> : null;
 }
 
 function MapsLink({ spot }: { spot: Spot }) {
@@ -97,7 +105,7 @@ export function SpotCard({ spot, number, category, selected, loading, onSelect, 
         selected ? "border-accent" : "border-line hover:border-line-strong"
       }`}
     >
-      {loading ? <div className="skeleton h-[132px] w-full" /> : <Photo spot={spot} className="h-[132px] w-full" />}
+      {loading ? <div className="skeleton h-[132px] w-full" /> : <Photo spot={spot} category={category} className="h-[132px] w-full" />}
       {number != null && <NumberBadge number={number} category={category} selected={selected} />}
       <div className="flex flex-1 flex-col gap-1 p-3">
         <button
@@ -131,7 +139,7 @@ export function SpotListItem({ spot, number, category, selected, onSelect, onHov
       }`}
     >
       <div className="relative shrink-0 self-start">
-        <Photo spot={spot} className="h-[104px] w-[104px] rounded-ctl" />
+        <Photo spot={spot} category={category} className="h-[104px] w-[104px] rounded-ctl" />
         {number != null && <NumberBadge number={number} category={category} selected={selected} />}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -182,5 +190,5 @@ export function GoogleMapsAttribution({ className = "" }: { className?: string }
 
 // 一覧に評価かGoogleの写真が1件でもあるか（あるときだけ出典を出す）
 export function hasGoogleContent(spots: Spot[]): boolean {
-  return spots.some((s) => s.rating != null || s.photoUrl);
+  return spots.some((s) => s.rating != null || (s.photoUrl && !localPhoto(s.name)));
 }
