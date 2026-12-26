@@ -101,7 +101,7 @@ export function SpotCard({ spot, number, category, selected, loading, onSelect, 
     <li
       onMouseEnter={() => onHover?.(true)}
       onMouseLeave={() => onHover?.(false)}
-      className={`relative flex w-[236px] flex-col overflow-hidden rounded-panel border bg-surface transition-colors ${
+      className={`relative flex w-[244px] flex-col overflow-hidden rounded-panel border bg-surface transition-colors ${
         selected ? "border-accent" : "border-line hover:border-line-strong"
       }`}
     >
@@ -119,7 +119,7 @@ export function SpotCard({ spot, number, category, selected, loading, onSelect, 
         {loading ? <div className="skeleton h-3 w-28 rounded-chip" /> : <Meta spot={spot} category={category} />}
         {spot.description && <p className="line-clamp-2 text-xs leading-relaxed text-ink-sub">{spot.description}</p>}
         {!loading && <Credit spot={spot} />}
-        <div className="mt-auto flex flex-wrap gap-2 pt-2">
+        <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
           {action && <div className="relative z-10">{action}</div>}
           <MapsLink spot={spot} />
         </div>

@@ -58,6 +58,7 @@
 | 大川の滝 | [Ooko Falls 08.jpg](https://commons.wikimedia.org/wiki/File:Ooko_Falls_08.jpg) | Σ64 | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0) |
 | 奄美パーク | [Amami Park.jpg](https://commons.wikimedia.org/wiki/File:Amami_Park.jpg) | Ozizo | [CC0](http://creativecommons.org/publicdomain/zero/1.0/deed.en) |
 | 田中一村記念美術館 | [Isson Tanaka Memorial Art Museum.jpg](https://commons.wikimedia.org/wiki/File:Isson_Tanaka_Memorial_Art_Museum.jpg) | Ozizo | パブリックドメイン |
+| 鹿児島市平川動物公園 | [2025 Kagoshima City Hirakawa Zoological Park.jpg](https://commons.wikimedia.org/wiki/File:2025_Kagoshima_City_Hirakawa_Zoological_Park.jpg) | Taiwankengo | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
 
 CC BY-SA の写真を切り取ったものは、同じ条件（CC BY-SA）で使えます。
 

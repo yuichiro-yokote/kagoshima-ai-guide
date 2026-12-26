@@ -672,7 +672,11 @@ export default function Home() {
               {CHAT_ERROR_TEXT}
             </div>
           )}
-          {placesLimited && messages.length > 0 && <p className="text-xs text-ink-sub">{PLACES_LIMITED_TEXT}</p>}
+          {messages.length > 0 && !isLoading && !error && !emptyReply && (
+            <p className="text-xs leading-relaxed text-ink-sub">
+              回答は生成AIによるものです。営業時間や料金は公式サイトでご確認ください。{placesLimited && PLACES_LIMITED_TEXT}
+            </p>
+          )}
           {showFollowUps && (
             <div className="flex flex-wrap gap-2" aria-label="続けて聞く">
               {followUps.map((f) => (
@@ -936,7 +940,7 @@ export default function Home() {
         {/* 地図。スマホでは、引き出しに隠れない部分だけの大きさにする（全開のときは半分の大きさのまま） */}
         <div
           className={isPhone ? "absolute inset-x-0 top-0 isolate" : "relative isolate min-h-0 flex-1"}
-          style={isPhone ? { height: `calc(100% - ${SHEET_HEIGHT[sheet === "full" ? "half" : sheet]} + 14px)` } : undefined}
+          style={isPhone ? { height: `calc(100% - ${SHEET_HEIGHT[sheet === "full" ? "half" : sheet]})` } : undefined}
         >
           <Map
             spots={mode === "route" ? displayedSpots : chatSpotsOnMap}
